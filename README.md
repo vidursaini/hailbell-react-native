@@ -28,6 +28,11 @@ Hailbell.open();
 | `Hailbell.unreadCount` | Replies not yet read. |
 | `Hailbell.addUnreadCountListener(fn)` | Calls `fn(count)` on changes; returns `{ remove() }`. |
 | `useHailbellUnread()` | The unread count as a React hook, for a badge. |
+| `Hailbell.shakeToReport` | Default false. When true, shaking the phone opens the bug report screen. |
+| `Hailbell.trackScreen(name)` | Notes the screen the user is on. A bug report carries the last 10. |
+| `Hailbell.reportBug()` | Opens the bug report screen, for a "Report a problem" button. |
+| `Hailbell.log(line)` | 1.1.0. Keeps a line for the next bug report. The last 50 stay in memory on the phone. |
+| `Hailbell.logRequest(method, url, status)` | 1.1.0. Records a failed request (status 400 or more, or no answer). A bug report carries the last 10: method, address, status and time, never bodies or headers. |
 | `Hailbell.reset()` | On sign-out: clears the identity and the cached chat. |
 | `await Hailbell.deleteData()` | Deletes the user's chat, images and details from Hailbell. Rejects if the server can't be reached. |
 | `Hailbell.teamPhoto` | Deprecated: set the photo in the dashboard. A bundled photo shows only until the chat hears from Hailbell, and never once the dashboard signs replies as the team, turns photos off or sets a photo for this app. |

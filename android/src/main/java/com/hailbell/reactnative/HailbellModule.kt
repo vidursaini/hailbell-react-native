@@ -155,6 +155,12 @@ class HailbellModule : Module() {
       onMain { Hailbell.trackScreen(name) }
     }
 
+    Function("log") { message: String ->
+      Hailbell.log(message)
+    }
+    Function("logRequest") { method: String, url: String, status: Int ->
+      Hailbell.logRequest(method, url, status)
+    }
     Function("reportBug") {
       onMain { appContext.currentActivity?.let { Hailbell.reportBug(it) } }
     }

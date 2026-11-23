@@ -21,6 +21,8 @@ export function createFakeNative() {
     track: jest.fn(),
     trackScreen: jest.fn(),
     reportBug: jest.fn(),
+    log: jest.fn(),
+    logRequest: jest.fn(),
     setShakeToReport: jest.fn(),
     setPaywallPlacements: jest.fn(),
     setPaywallHandler: jest.fn(),

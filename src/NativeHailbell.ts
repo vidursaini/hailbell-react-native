@@ -32,6 +32,8 @@ export declare class HailbellNativeModule extends NativeModule<NativeEvents> {
   track(event: string, properties: Record<string, string> | null): void;
   trackScreen(name: string): void;
   reportBug(): void;
+  log(message: string): void;
+  logRequest(method: string, url: string, status: number): void;
   setShakeToReport(enabled: boolean): void;
   setPaywallPlacements(placements: string[]): void;
   setPaywallHandler(enabled: boolean): void;

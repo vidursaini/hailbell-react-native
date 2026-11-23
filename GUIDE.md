@@ -163,6 +163,25 @@ The package presents the chat; the app decides where people open it. Use the sam
 
 `Hailbell.open()` shows a full-height sheet: a page sheet on iOS, its own translucent activity on Android. It doesn't stack a second chat if one is open. `Hailbell.close()` closes it.
 
+### Bug reports (optional)
+
+Off by default. A report lands in the customer's chat, tagged as a bug report, with a screenshot they can mark up or remove, their description, the app version and build, device, OS, locale and the last 10 screens you named.
+
+```ts
+Hailbell.shakeToReport = true;          // a shake opens the report screen
+Hailbell.trackScreen('Settings');       // call as each screen appears
+Hailbell.reportBug();                   // from a "Report a problem" row
+
+// 1.1.0 and later: what the app was doing
+Hailbell.log('Restore tapped');
+const res = await fetch(url, { method: 'POST', body });
+if (res.status >= 400) Hailbell.logRequest('POST', url, res.status);
+```
+
+Both log calls are opt-in: the package doesn't read the console or watch `fetch` by itself. The SDK keeps the last 50 log lines and the last 10 failed requests (status 400 or more, or no answer) in memory on the phone, and sends them only with a report the user chooses to send. A request keeps its method, address, status code and time, never bodies or headers. Before anything leaves the phone, addresses lose their query strings and secret-looking parts (emails, tokens, keys, long ids, JWTs, phone numbers) become `:redacted`, and passwords, tokens, API keys and Bearer values in log lines become `[redacted]`; Hailbell's server does it again. The dashboard shows them under the report, and the customer's own chat doesn't.
+
+Your team can also ask for a report: **Ask for bug report** in the dashboard, `!bugreport` in Discord or Telegram, or **Ask for a bug report** in Slack. The AI adds the same request to its reply when a customer describes a bug. The customer gets a **Send a bug report** button that opens the report screen, where they can add a screenshot from their photos.
+
 ## 6. Signed-in users (optional)
 
 Without a token, a chat belongs to the install. To follow a user across devices, your backend signs an HS256 JWT with the app's identity secret, with `sub` set to your user id and a short expiry:

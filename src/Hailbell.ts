@@ -148,6 +148,25 @@ export const Hailbell = {
   },
 
   /**
+   * Keeps a line from your app's own logging, such as `Restore tapped`. The last 50 lines stay in
+   * memory on the device and go out only with a bug report the user chooses to send. Passwords,
+   * tokens, API keys and Bearer values become `[redacted]`, and addresses lose their query strings.
+   */
+  log(message: string) {
+    getNative()?.log(String(message ?? ''));
+  },
+
+  /**
+   * Notes a network request your app made, so a bug report shows the ones that failed. Only failures
+   * are kept (status 0 for no answer, or 400 and up), the last 10, on the device. Never the body or
+   * headers: the method, the address without its query string (secret-looking parts become
+   * `:redacted`), the status and the time.
+   */
+  logRequest(method: string, url: string, status: number) {
+    getNative()?.logRequest(String(method || 'GET'), String(url ?? ''), Number.isFinite(status) ? Math.trunc(status) : 0);
+  },
+
+  /**
    * Opens the bug report screen, for a "Report a problem" button. It takes a screenshot of the
    * current screen first, which the user can mark up or remove before sending. The report lands in
    * their chat, tagged as a bug report, with the app version, device, OS, locale and last screens.

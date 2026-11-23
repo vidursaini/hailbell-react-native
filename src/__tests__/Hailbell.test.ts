@@ -119,6 +119,10 @@ describe('metadata, signals and placements', () => {
     expect(api.Hailbell.shakeToReport).toBe(true);
     expect(native.trackScreen).toHaveBeenCalledWith('Settings');
     expect(native.reportBug).toHaveBeenCalledTimes(1);
+    api.Hailbell.log('Restore tapped');
+    api.Hailbell.logRequest('POST', 'https://api.example.com/v1/receipt', 422.7);
+    expect(native.log).toHaveBeenCalledWith('Restore tapped');
+    expect(native.logRequest).toHaveBeenCalledWith('POST', 'https://api.example.com/v1/receipt', 422);
     expect(native.setShakeToReport).toHaveBeenCalledWith(true);
   });
 
