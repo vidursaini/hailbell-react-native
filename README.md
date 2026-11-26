@@ -2,6 +2,8 @@
 
 In-app support chat and push for React Native and Expo apps on iOS 16+ and Android 8+. It wraps the native SDKs: the chat is the same SwiftUI and Compose screen that native apps show, and every call goes to the native call of the same name.
 
+When the support AI hands a chat to your team while nobody is around, the chat shows a reply time card saying when to expect a reply, in the customer's own time, with a button to turn on notifications. The card arrived in 1.1.2; earlier versions show the same words as a normal message.
+
 The step-by-step setup is in [GUIDE.md](GUIDE.md), covering the config plugin, push with expo-notifications or React Native Firebase, offers and store review. This page is the API reference.
 
 ```ts
