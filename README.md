@@ -58,6 +58,10 @@ Hailbell.open();
 
 Every payload argument takes what a push library hands you: a React Native Firebase `RemoteMessage`, an expo-notifications `Notification`, `NotificationResponse` or background task payload, or a raw data map.
 
+## Edited and deleted replies
+
+Your team can edit or delete a reply after sending it (dashboard). The chat shows the new wording, with "Edited" under it when the customer had already read the old one, and "This message was deleted" in place of a deleted reply, in the customer's language. Both arrived in 1.1.3; earlier versions show the new wording without the label, and a deleted reply as that line in English. Nothing to set up.
+
 ## Config plugin
 
 ```json
