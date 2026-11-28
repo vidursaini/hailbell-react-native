@@ -121,7 +121,7 @@ Call `configureHailbell()` once, at the top level of your app's entry file or ro
 | --- | --- |
 | `configure({ appId })` | The chat, with a session per install. The install id survives a reinstall on iOS (Keychain). |
 | `setMetadata` | Customer chips (plan, app version) and pinned inbox columns. Values may be text, numbers or booleans; `null` values are left out. |
-| `superwallUserId` or `revenueCatUserId` metadata | Spend, plan and how long they've subscribed, from the Superwall or RevenueCat webhook you connect in the app's **Revenue** settings. |
+| `superwallUserId` or `revenueCatUserId` metadata | Spend, plan and how long they've subscribed, from the Superwall or RevenueCat webhook you connect in the app's **Revenue** settings. An iOS app with neither can connect the App Store there and send `originalTransactionId`. |
 | `track` | Signals next to the chat, such as which button opened it or which paywall they declined. |
 | `setPaywallPlacements` + `onPaywall` | **Send offer** lists these placements, a tap opens the paywall in the app, and purchases count per offer. |
 
@@ -375,7 +375,7 @@ Add these as **Linked to the user**, **not used for tracking**, with the purpose
 | Identifiers › Device ID | The chat's install id and the push token |
 | Diagnostics › Other Diagnostic Data | App version, OS version, device model, language and time zone |
 | Usage Data › Product Interaction | `track` signals, such as which button opened the chat |
-| Purchases › Purchase History | Only if you connect the Superwall or RevenueCat webhook |
+| Purchases › Purchase History | Only if you connect purchases (Superwall, RevenueCat or the App Store) |
 
 No new usage-description strings are needed: the photo picker runs out of process, and push uses the app's existing permission prompt.
 
