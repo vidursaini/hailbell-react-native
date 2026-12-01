@@ -34,6 +34,7 @@ enum HailbellRN {
       NSLog("[Hailbell] configure: switching to App ID \(appId). Configure once, with one App ID.")
     }
     configured = (appId, base)
+    Hailbell.framework = "react-native"
     Hailbell.configure(appId: appId, baseURL: url)
   }
 

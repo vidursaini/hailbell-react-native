@@ -55,7 +55,7 @@ public final class Hailbell: ObservableObject {
     /// Call once at launch, before anything else.
     public static func configure(appId: String, baseURL: URL = URL(string: "https://api.hailbell.com")!) {
         let hb = shared
-        hb.client = Client(appId: appId, baseURL: baseURL)
+        hb.client = Client(appId: appId, baseURL: baseURL, framework: framework)
         hb.chat.attach(to: hb)
         if shakeToReport { ShakeDetector.install() }
         Task { await hb.refreshSession() }
@@ -165,7 +165,12 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.5.0"
+    public nonisolated static let sdkVersion = "1.5.1"
+
+    /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
+    /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before
+    /// `configure`; your app doesn't need to.
+    public static var framework = "native"
 
     /// Records a signal such as "paywall_decline". Signals show next to the chat and drive nudges later.
     public static func track(_ event: String, properties: [String: String] = [:]) {

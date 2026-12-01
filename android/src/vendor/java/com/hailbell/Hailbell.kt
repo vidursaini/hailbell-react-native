@@ -29,7 +29,15 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.5.0"
+    const val SDK_VERSION = "1.5.1"
+
+    /**
+     * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
+     * each session, so the inbox shows it next to the SDK version. The Flutter and React Native
+     * packages set it before [configure]; your app doesn't need to.
+     */
+    @JvmStatic
+    var framework = "native"
 
     private val _unreadCount = MutableStateFlow(0)
 

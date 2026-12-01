@@ -48,6 +48,7 @@ internal object HailbellRN {
     if (configured != null) Log.w(TAG, "configure: switching to App ID $appId. Configure once, with one App ID.")
     configured = appId to base
     (context.applicationContext as? Application)?.let(::watchChat)
+    Hailbell.framework = "react-native"
     Hailbell.configure(context, appId, base)
   }
 

@@ -148,6 +148,7 @@ internal class Client(private val context: Context, val appId: String, val baseU
         "locale" to Locale.getDefault().toLanguageTag(),
         "device" to deviceModel(),
         "hailbellSdk" to Hailbell.SDK_VERSION,
+        "hailbellFramework" to Hailbell.framework,
     )
 
     companion object {

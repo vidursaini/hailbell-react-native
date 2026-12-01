@@ -255,11 +255,14 @@ struct APIError: LocalizedError {
 final class Client {
     let appId: String
     let baseURL: URL
+    /// "native", "flutter" or "react-native" (`Hailbell.framework` when the SDK was configured).
+    let framework: String
     var token: String?
 
-    init(appId: String, baseURL: URL) {
+    init(appId: String, baseURL: URL, framework: String = "native") {
         self.appId = appId
         self.baseURL = baseURL
+        self.framework = framework
     }
 
     func startSession(identity: Identity) async throws -> Session {
@@ -384,6 +387,7 @@ final class Client {
             "locale": Locale.current.identifier,
             "device": HailbellPush.model,
             "hailbellSdk": Hailbell.sdkVersion,
+            "hailbellFramework": framework,
         ]
     }
 
