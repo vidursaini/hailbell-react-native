@@ -129,7 +129,7 @@ const withHailbellAndroid: ConfigPlugin<HailbellPluginOptions> = (config, option
     return c;
   });
 
-  // The Android SDK needs API 26. Raise the app's minSdk when it is lower; never lower it.
+  // The Android SDK needs API 24. Raise the app's minSdk when it is lower; never lower it.
   config = withGradleProperties(config, (c) => {
     let catalog: string | undefined;
     try {

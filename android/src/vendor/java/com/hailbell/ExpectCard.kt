@@ -42,7 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import java.time.ZoneId
+import java.util.TimeZone
 import java.util.Locale
 
 private val CARD = RoundedCornerShape(20.dp)
@@ -60,7 +60,7 @@ internal fun ExpectCard(message: Message, expect: Expect, notify: ReplyTime.Noti
     val context = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
-    val words = ReplyTime.words(expect, now, ZoneId.systemDefault(), Locale.getDefault(), DateFormat.is24HourFormat(context))
+    val words = ReplyTime.words(expect, now, TimeZone.getDefault(), Locale.getDefault(), DateFormat.is24HourFormat(context))
 
     // A short fade and rise the first time it shows; scrolling back to it doesn't replay it.
     var appeared by rememberSaveable(message.id) { mutableStateOf(false) }

@@ -45,7 +45,7 @@ Bare React Native apps use `npm install @hailbell/react-native`. The package is 
 Requirements:
 
 - Expo SDK 54 or later (built and tested with SDK 58 and React Native 0.88), using a [development build](https://docs.expo.dev/develop/development-builds/introduction/) or EAS Build. **Expo Go can't load it.** In Expo Go every call does nothing and logs one warning.
-- iOS 16 and Android 8 (API 26) or later. The config plugin raises the app's iOS deployment target and Android `minSdkVersion` when they are lower, and never lowers them.
+- iOS 16 and Android 7 (API 24) or later. The config plugin raises the app's iOS deployment target and Android `minSdkVersion` when they are lower, and never lowers them.
 - Bare React Native apps (no Expo) first run `npx install-expo-modules@latest`. That adds the small Expo modules core the package is built on. The rest of this guide applies unchanged.
 
 The native module brings the Swift SDK into the app through CocoaPods, and the Kotlin SDK as a Gradle module with Compose, OkHttp and Coil. It has no Firebase dependency of its own. The SDK's privacy manifest is included and Xcode merges it into the app's report.

@@ -1,9 +1,9 @@
 // The plugin's decisions as plain functions on plain data, so they can be tested without a project.
 import type { HailbellPluginOptions, NotificationServiceOptions } from './options';
 
-/** The native SDKs' minimums: iOS 16 and Android 8 (API 26). */
+/** The native SDKs' minimums: iOS 16 and Android 7 (API 24). */
 export const IOS_DEPLOYMENT_TARGET = '16.0';
-export const ANDROID_MIN_SDK = 26;
+export const ANDROID_MIN_SDK = 24;
 
 export const META = {
   appId: 'com.hailbell.APP_ID',
@@ -74,7 +74,7 @@ export function catalogMinSdk(catalog: string): number | undefined {
 
 type GradleProperty = { type: 'property'; key: string; value: string } | { type: 'comment'; value: string } | { type: 'empty' };
 
-/** Raises `android.minSdkVersion` to 26 when the app's, or React Native's default, is lower. Never lowers it. */
+/** Raises `android.minSdkVersion` to 24 when the app's, or React Native's default, is lower. Never lowers it. */
 export function applyMinSdk(properties: GradleProperty[], reactNativeDefault: number | undefined) {
   const key = 'android.minSdkVersion';
   const item = properties.find((p): p is Extract<GradleProperty, { type: 'property' }> => p.type === 'property' && p.key === key);

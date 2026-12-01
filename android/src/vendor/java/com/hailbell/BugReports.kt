@@ -166,6 +166,8 @@ internal object BugReports {
             return done(null)
         }
         fun drawn(): Bitmap? = runCatching { bitmap.eraseColor(0); view.draw(Canvas(bitmap)); bitmap }.getOrNull()
+        // PixelCopy of a window needs Android 8; Android 7 draws the views.
+        if (Build.VERSION.SDK_INT < 26) return done(drawn())
         try {
             PixelCopy.request(window, bitmap, { result ->
                 done(if (result == PixelCopy.SUCCESS) bitmap else drawn())

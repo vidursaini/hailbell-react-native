@@ -1,20 +1,20 @@
 package com.hailbell
 
-import java.time.DateTimeException
-import java.time.Instant
-import java.time.ZoneId
-import java.time.chrono.IsoChronology
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeFormatterBuilder
-import java.time.format.FormatStyle
-import java.time.format.TextStyle
+import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToLong
 
 /**
  * The reply time card's words, worked out on the device from `expect` (the server's reply-time.js
  * does the same for the plain text older SDKs show). Recomputed from the clock each time the card
  * draws, so a card read the next day still says "tomorrow" or "tonight" correctly.
+ *
+ * Uses java.util and java.text, not java.time, so it runs on Android 7 (API 24) without asking apps
+ * to turn on core library desugaring.
  */
 internal object ReplyTime {
     private const val HOUR = 3_600_000L
@@ -31,7 +31,7 @@ internal object ReplyTime {
 
     fun words(
         e: Expect, now: Long,
-        zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), is24: Boolean = false,
+        zone: TimeZone = TimeZone.getDefault(), locale: Locale = Locale.getDefault(), is24: Boolean = false,
         lang: String = L10n.language,
     ): Words {
         fun t(key: String, vars: Map<String, String> = emptyMap()) = L10n.text(key, vars, lang)
@@ -67,16 +67,28 @@ internal object ReplyTime {
     }
 
     /** "23:30 tonight", "7:00 AM tomorrow", "9:00 AM on Monday", in the reader's zone and language. */
-    fun whenPhrase(at: Long, now: Long, zone: ZoneId, locale: Locale, is24: Boolean, lang: String = L10n.language): String {
-        val atTime = Instant.ofEpochMilli(at).atZone(zone)
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    fun whenPhrase(at: Long, now: Long, zone: TimeZone, locale: Locale, is24: Boolean, lang: String = L10n.language): String {
+        val atTime = calendar(at, zone)
+        val today = calendar(now, zone)
+        val tomorrow = calendar(now, zone).apply { add(Calendar.DAY_OF_MONTH, 1) }
         val time = clock(at, zone, locale, is24)
-        return when (atTime.toLocalDate()) {
-            today -> L10n.text(if (atTime.hour >= 18) "expectTonight" else "expectToday", mapOf("time" to time), lang)
-            today.plusDays(1) -> L10n.text("expectTomorrow", mapOf("time" to time), lang)
-            else -> L10n.text("expectOnDay", mapOf("time" to time, "day" to atTime.dayOfWeek.getDisplayName(TextStyle.FULL, locale)), lang)
+        return when {
+            sameDay(atTime, today) -> L10n.text(if (atTime.get(Calendar.HOUR_OF_DAY) >= 18) "expectTonight" else "expectToday", mapOf("time" to time), lang)
+            sameDay(atTime, tomorrow) -> L10n.text("expectTomorrow", mapOf("time" to time), lang)
+            else -> {
+                val day = atTime.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.LONG, locale) ?: ""
+                L10n.text("expectOnDay", mapOf("time" to time, "day" to day), lang)
+            }
         }
     }
+
+    private fun calendar(at: Long, zone: TimeZone): Calendar = Calendar.getInstance(zone).apply { timeInMillis = at }
+
+    private fun sameDay(a: Calendar, b: Calendar) =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+
+    /** The zone ids the phone knows; TimeZone.getTimeZone answers GMT for any other, so check first. */
+    private val knownZones: Set<String> by lazy { TimeZone.getAvailableIDs().toSet() }
 
     /**
      * Countries whose English name takes "the": "in the United States", "in the Netherlands". The other
@@ -88,7 +100,8 @@ internal object ReplyTime {
     fun ownerLine(e: Expect, now: Long, locale: Locale, is24: Boolean, lang: String = L10n.language): String? {
         val zoneId = e.ownerZone ?: return null
         val country = e.ownerCountry ?: return null
-        val zone = try { ZoneId.of(zoneId) } catch (_: DateTimeException) { return null }
+        if (zoneId !in knownZones) return null
+        val zone = TimeZone.getTimeZone(zoneId)
         // The country in the card's language, so the sentence never mixes two.
         var place = Locale("", country).getDisplayCountry(Locale(lang)).ifEmpty { country }
         if (lang == "en" && country in englishThe) place = "the $place"
@@ -96,14 +109,14 @@ internal object ReplyTime {
     }
 
     /** A short clock time in [locale]'s style, in 24-hour or 12-hour form as the phone is set. */
-    fun clock(at: Long, zone: ZoneId, locale: Locale, is24: Boolean): String =
-        DateTimeFormatter.ofPattern(clockPattern(locale, is24), locale).format(Instant.ofEpochMilli(at).atZone(zone))
+    fun clock(at: Long, zone: TimeZone, locale: Locale, is24: Boolean): String =
+        SimpleDateFormat(clockPattern(locale, is24), locale).apply { timeZone = zone }.format(Date(at))
 
     private val GAP = "[\\s\\u00A0\\u202F]*"
 
     /** The locale's short time pattern, switched to the phone's 12- or 24-hour setting. */
     fun clockPattern(locale: Locale, is24: Boolean): String {
-        val base = DateTimeFormatterBuilder.getLocalizedDateTimePattern(null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
+        val base = (DateFormat.getTimeInstance(DateFormat.SHORT, locale) as? SimpleDateFormat)?.toPattern() ?: "HH:mm"
         val has12 = base.contains('h') || base.contains('K')
         return when {
             is24 && has12 -> base.replace(Regex("[hK]+"), "HH").replace(Regex("${GAP}[aB]+$GAP"), " ").trim()

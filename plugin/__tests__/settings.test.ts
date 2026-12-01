@@ -49,20 +49,21 @@ describe('Android minSdk', () => {
     expect(catalogMinSdk('[versions]\n')).toBeUndefined();
   });
 
-  it('adds 26 when the default is lower', () => {
-    expect(applyMinSdk([], 24)).toEqual([{ type: 'property', key: 'android.minSdkVersion', value: '26' }]);
+  it('adds 24 when the default is lower', () => {
+    expect(applyMinSdk([], 23)).toEqual([{ type: 'property', key: 'android.minSdkVersion', value: '24' }]);
     expect(applyMinSdk([], undefined)).toHaveLength(1);
   });
 
   it('never lowers it', () => {
+    expect(applyMinSdk([], 24)).toEqual([]);
     expect(applyMinSdk([], 28)).toEqual([]);
     const props = [{ type: 'property' as const, key: 'android.minSdkVersion', value: '29' }];
     expect(applyMinSdk(props, 24)[0]).toEqual({ type: 'property', key: 'android.minSdkVersion', value: '29' });
   });
 
   it('raises a lower value the app set', () => {
-    const props = [{ type: 'property' as const, key: 'android.minSdkVersion', value: '23' }];
-    expect(applyMinSdk(props, 24)[0]).toMatchObject({ value: '26' });
+    const props = [{ type: 'property' as const, key: 'android.minSdkVersion', value: '21' }];
+    expect(applyMinSdk(props, 24)[0]).toMatchObject({ value: '24' });
   });
 });
 

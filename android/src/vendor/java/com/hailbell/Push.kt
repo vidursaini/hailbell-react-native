@@ -150,7 +150,8 @@ object HailbellPush {
     /** The chat is on screen: replies waiting in the notification shade are read. */
     internal fun clearReplies(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.activeNotifications.filter { it.notification.channelId == CHANNEL || it.tag?.startsWith("hailbell-") == true }
+        // Notification channels start at Android 8; below that the tag alone marks a reply.
+        manager.activeNotifications.filter { (Build.VERSION.SDK_INT >= 26 && it.notification.channelId == CHANNEL) || it.tag?.startsWith("hailbell-") == true }
             .forEach { manager.cancel(it.tag, it.id) }
     }
 
