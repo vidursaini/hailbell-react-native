@@ -110,7 +110,7 @@ internal fun MessageRow(
                                 val name = quoteName ?: ""
                                 // No text bubble to sit in: the quote goes above the images or card.
                                 if (quote != null && (cardShown || message.body.isEmpty())) StandaloneQuote(quote, name, mine, theme, onQuote)
-                                message.attachments.forEach { a -> resolve(a.url)?.let { Photo(it, theme) } }
+                                message.attachments.forEach { a -> resolve(a.url)?.let { if (a.isVideo) VideoTile(a, it, theme) else Photo(it, theme) } }
                                 // Long-press opens the message's menu (Reply, Copy), so text selection is off where it can reply.
                                 val selectable = onReply == null
                                 if (card != null && cardShown) CardBubble(message.body, card, theme, onCard, selectable)

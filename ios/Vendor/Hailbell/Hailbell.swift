@@ -165,7 +165,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.5.1"
+    public nonisolated static let sdkVersion = "1.6.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before

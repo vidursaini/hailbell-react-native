@@ -44,7 +44,12 @@ struct MessageRow: View {
                         .frame(maxWidth: 260, alignment: mine ? .trailing : .leading)
                     }
                     ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, a in
-                        if let base = baseURL, let url = URL(string: a.url, relativeTo: base) { Photo(url: url) }
+                        if a.isVideo {
+                            VideoTile(url: a.isExpired ? nil : baseURL.flatMap { URL(string: a.url, relativeTo: $0) },
+                                      width: a.width, height: a.height, duration: a.duration, expired: a.isExpired)
+                        } else if let base = baseURL, let url = URL(string: a.url, relativeTo: base) {
+                            Photo(url: url)
+                        }
                     }
                     if let card = message.card, card.isShown {
                         CardBubble(text: message.body, card: card, theme: theme, act: onCard)

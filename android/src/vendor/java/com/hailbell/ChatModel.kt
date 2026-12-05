@@ -23,7 +23,14 @@ import java.util.UUID
 
 /** Holds the conversation and the live socket. One per app, owned by [Hailbell]. Main thread only. */
 internal class ChatModel {
-    data class Pending(val id: String, val body: String, val images: List<Bitmap> = emptyList(), val failed: Boolean = false, val replyTo: ReplyTo? = null)
+    /**
+     * A message on its way. [video] is already compressed, and [videoId] is set once it uploaded, so
+     * a retry after a failed send neither compresses nor uploads it again.
+     */
+    data class Pending(
+        val id: String, val body: String, val images: List<Bitmap> = emptyList(), val failed: Boolean = false, val replyTo: ReplyTo? = null,
+        val video: VideoEncoder.Prepared? = null, val videoId: String? = null,
+    )
 
     enum class Delivery { SENT, DELIVERED, SEEN }
 
@@ -33,6 +40,8 @@ internal class ChatModel {
     val assistant = MutableStateFlow<Assistant?>(null)
     val appearance = MutableStateFlow(Appearance())
     val team = MutableStateFlow<List<TeamMember>>(emptyList())
+    /** Set while the server takes videos in this chat (the session's `videos`); the composer offers them only then. */
+    val videos = MutableStateFlow<VideoLimits?>(null)
     /**
      * Whether the last answer from Hailbell lets a photo bundled in the app show (see [bundledPhoto]).
      * Kept across launches and sign-outs, so an offline launch follows the dashboard too.
@@ -61,6 +70,7 @@ internal class ChatModel {
 
     fun attach() {
         bundledPhotoAllowed.value = Client.prefs(Hailbell.context).getBoolean(BUNDLED_PHOTO_KEY, true)
+        scope.launch(Dispatchers.IO) { VideoEncoder.clearLeftovers(Hailbell.context) }
         restore()
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) = backgrounded()
@@ -130,6 +140,7 @@ internal class ChatModel {
         assistant.value = session.assistant
         appearance.value = session.appearance ?: Appearance()
         team.value = session.team
+        videos.value = session.videos?.takeIf { session.appearance?.attachments != false }
         bundledPhotoAllowed.value = allowsBundledPhoto(appearance.value, session.team)
         Client.prefs(Hailbell.context).edit().putBoolean(BUNDLED_PHOTO_KEY, bundledPhotoAllowed.value).apply()
         agentActiveAt.value = session.agentActiveAt
@@ -157,6 +168,7 @@ internal class ChatModel {
         snapshotFile().delete()
         conversationId = null
         messages.value = emptyList()
+        pending.value.forEach { it.video?.file?.delete() }
         pending.value = emptyList()
         replying.value = null
         hasMore.value = false
@@ -277,19 +289,20 @@ internal class ChatModel {
     // sending
 
     /** Sends the text and images, as a reply to the picked message if there is one, and clears the pick. */
-    fun send(raw: String, images: List<Bitmap> = emptyList()) {
+    fun send(raw: String, images: List<Bitmap> = emptyList(), video: VideoEncoder.Prepared? = null) {
         val text = raw.trim()
-        if (text.isEmpty() && images.isEmpty()) return
+        if (text.isEmpty() && images.isEmpty() && video == null) return
         val quote = replying.value?.let { ReplyTo.of(it) }
         replying.value = null
-        val item = Pending(UUID.randomUUID().toString().uppercase(), text, images, replyTo = quote)
+        val item = Pending(UUID.randomUUID().toString().uppercase(), text, images, replyTo = quote, video = video)
         pending.update { it + item }
         deliver(item)
     }
 
     fun retry(item: Pending) {
-        if (pending.value.none { it.id == item.id }) return
-        val fresh = item.copy(failed = false)
+        // The newest copy: it knows whether the video already uploaded.
+        val current = pending.value.firstOrNull { it.id == item.id } ?: return
+        val fresh = current.copy(failed = false)
         pending.update { list -> list.map { if (it.id == item.id) fresh else it } }
         deliver(fresh)
     }
@@ -299,12 +312,21 @@ internal class ChatModel {
         val token = client.token
         scope.launch {
             try {
+                val video = item.video
+                var videoId = item.videoId
+                if (video != null && videoId == null) {
+                    videoId = client.uploadVideo(video.file, video.width, video.height, video.duration)
+                    val uploaded = videoId
+                    pending.update { list -> list.map { if (it.id == item.id) it.copy(videoId = uploaded) else it } }
+                    video.poster?.let { VideoPosters.put(uploaded, it) }
+                }
                 val ids = item.images.mapNotNull { image ->
                     val jpeg = ImageEncoder.chatJpeg(image) ?: return@mapNotNull null
                     client.upload(jpeg.data, jpeg.width, jpeg.height)
-                }
+                } + listOfNotNull(videoId)
                 val message = client.send(item.body, ids, item.id, replyTo = item.replyTo?.id)
                 pending.update { list -> list.filterNot { it.id == item.id } }
+                video?.file?.delete()
                 insert(message)
                 saveCache()
                 errorText.value = null
@@ -329,6 +351,18 @@ internal class ChatModel {
             listOf(client.upload(jpeg.data, jpeg.width, jpeg.height))
         } else emptyList()
         val message = client.send(text.trim(), ids, UUID.randomUUID().toString().uppercase(), report)
+        insert(message)
+        saveCache()
+        errorText.value = null
+    }
+
+    /**
+     * Sends [text] as the user's own message without the chat screen ([Hailbell.sendMessage]). Throws
+     * on failure; on success the message is in the chat like any other.
+     */
+    suspend fun sendText(text: String) {
+        val client = client ?: throw ApiError(0, "Hailbell is not configured")
+        val message = client.send(text.trim(), emptyList(), UUID.randomUUID().toString().uppercase())
         insert(message)
         saveCache()
         errorText.value = null

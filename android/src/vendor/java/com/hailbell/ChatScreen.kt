@@ -64,6 +64,7 @@ internal fun ChatScreen(model: ChatModel, theme: ChatTheme, onClose: () -> Unit,
     val bundledAllowed by model.bundledPhotoAllowed.collectAsState()
     val replying by model.replying.collectAsState()
     val appName by model.appName.collectAsState()
+    val videos by model.videos.collectAsState()
     val scope = rememberCoroutineScope()
     var highlighted by remember { mutableStateOf<String?>(null) }
     // Whether notifications reach the phone, checked again each time the screen comes back (after the
@@ -158,6 +159,7 @@ internal fun ChatScreen(model: ChatModel, theme: ChatTheme, onClose: () -> Unit,
                         val quote = p.replyTo
                         val quoteName = quote?.let { nameFor(it.author, it.authorName) } ?: ""
                         if (quote != null && p.body.isEmpty()) StandaloneQuote(quote, quoteName, true, theme, showOriginal)
+                        p.video?.let { PendingVideo(it, faded = !p.failed, theme) }
                         p.images.forEach { PendingPhoto(it, faded = !p.failed) }
                         if (p.body.isNotEmpty()) {
                             Bubble(
@@ -175,10 +177,11 @@ internal fun ChatScreen(model: ChatModel, theme: ChatTheme, onClose: () -> Unit,
             error?.let { Text(it, style = ChatType.footnote, color = theme.secondary, modifier = Modifier.padding(horizontal = 16.dp)) }
             Composer(
                 appearance.placeholder ?: L10n.text("placeholder"), appearance.attachments != false, theme,
-                onTyping = model::typing, onSend = { text, images -> model.send(text, images) },
+                onTyping = model::typing, onSend = { text, images, video -> model.send(text, images, video) },
                 onFocus = {},
                 replying = replying?.let { ReplyTo.of(it) }, replyName = replying?.let { nameFor(it.author, it.authorName) },
                 onCancelReply = model::cancelReply,
+                videos = videos,
             )
         }
     }

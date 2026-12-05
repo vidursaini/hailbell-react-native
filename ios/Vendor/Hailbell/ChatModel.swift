@@ -12,6 +12,10 @@ final class ChatModel: ObservableObject {
         var failed = false
         /// The message it answers, shown as a quote while it is on its way.
         var replyTo: ReplyTo? = nil
+        /// A compressed video waiting to go. It is compressed once, before sending; a retry reuses
+        /// the file, and once the upload worked, the attachment id, so it never uploads twice.
+        var video: PreparedVideo? = nil
+        var videoId: String? = nil
     }
 
     @Published private(set) var messages: [Message] = []
@@ -21,6 +25,8 @@ final class ChatModel: ObservableObject {
     @Published private(set) var assistant: Assistant?
     @Published private(set) var appearance = Appearance()
     @Published private(set) var team: [TeamMember] = []
+    /// Set when this chat takes videos: the composer then offers them beside photos.
+    @Published private(set) var videoLimits: VideoLimits?
     /// Whether the last answer from Hailbell lets a photo bundled in the app show (see `bundledPhoto`).
     /// Kept across launches and sign-outs, so an offline launch follows the dashboard too.
     @Published private(set) var bundledPhotoAllowed = UserDefaults.standard.object(forKey: ChatModel.bundledPhotoKey) as? Bool ?? true
@@ -51,6 +57,8 @@ final class ChatModel: ObservableObject {
         // The reply time card reads the ask's permission, so the chat redraws when it changes.
         askChanges = notifyAsk.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         restore()
+        // Pending messages live in memory only, so videos left from an earlier launch are orphans.
+        if pending.isEmpty { VideoFiles.clear() }
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.backgrounded() }
@@ -171,6 +179,8 @@ final class ChatModel: ObservableObject {
         assistant = session.assistant
         appearance = session.appearance ?? Appearance()
         team = session.team ?? []
+        // Off when the dashboard turned attachments off, whatever the server says.
+        videoLimits = appearance.attachments == false ? nil : session.videos
         bundledPhotoAllowed = Self.allowsBundledPhoto(appearance: appearance, team: team)
         UserDefaults.standard.set(bundledPhotoAllowed, forKey: Self.bundledPhotoKey)
         agentActiveAt = session.agentActiveAt
@@ -200,7 +210,9 @@ final class ChatModel: ObservableObject {
         if let url = Self.snapshotURL { try? FileManager.default.removeItem(at: url) }
         conversationId = nil
         messages = []
+        for p in pending { VideoFiles.remove(p.video?.url) }
         pending = []
+        videoLimits = nil
         replyingTo = nil
         hasMore = false
         agentReadAt = 0
@@ -346,10 +358,10 @@ final class ChatModel: ObservableObject {
 
     // MARK: sending
 
-    func send(_ raw: String, images: [UIImage] = []) {
+    func send(_ raw: String, images: [UIImage] = [], video: PreparedVideo? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !images.isEmpty else { return }
-        let item = Pending(id: UUID().uuidString, body: text, images: images, replyTo: replyingTo.map(ReplyTo.init))
+        guard !text.isEmpty || !images.isEmpty || video != nil else { return }
+        let item = Pending(id: UUID().uuidString, body: text, images: images, replyTo: replyingTo.map(ReplyTo.init), video: video)
         replyingTo = nil
         pending.append(item)
         deliver(item)
@@ -371,7 +383,17 @@ final class ChatModel: ObservableObject {
                     guard let jpeg = image.chatJPEG() else { continue }
                     ids.append(try await client.upload(jpeg: jpeg.data, width: jpeg.width, height: jpeg.height))
                 }
+                if let video = item.video {
+                    if let id = item.videoId {
+                        ids.append(id)
+                    } else {
+                        let id = try await client.upload(video: video)
+                        if let i = pending.firstIndex(where: { $0.id == item.id }) { pending[i].videoId = id }
+                        ids.append(id)
+                    }
+                }
                 let message = try await client.send(item.body, attachments: ids, clientId: item.id, replyTo: item.replyTo?.id)
+                VideoFiles.remove(item.video?.url)
                 pending.removeAll { $0.id == item.id }
                 insert(message)
                 saveCache()
@@ -423,7 +445,10 @@ final class ChatModel: ObservableObject {
         }
         messages.append(message)
         messages.sort { $0.createdAt < $1.createdAt }
-        if let cid = message.clientId { pending.removeAll { $0.id == cid } }
+        if let cid = message.clientId, let i = pending.firstIndex(where: { $0.id == cid }) {
+            VideoFiles.remove(pending[i].video?.url)
+            pending.remove(at: i)
+        }
     }
 
     /// What arrived since the newest message we have, or with `latest` the newest page. A newest page

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -130,13 +131,16 @@ internal fun SwipeToReply(enabled: Boolean, theme: ChatTheme, onReply: () -> Uni
     }
 }
 
-/** One line (or [maxLines]) of the quoted text, or a photo mark with "Photo" for an image-only message. */
+/**
+ * One line (or [maxLines]) of the quoted text, or for a message with only files a mark and "Photo",
+ * or "Video" when every file was a video.
+ */
 @Composable
-internal fun QuoteSnippet(body: String, image: Boolean, color: Color, maxLines: Int) {
-    if (body.isBlank() && image) {
+internal fun QuoteSnippet(body: String, image: Boolean, color: Color, maxLines: Int, video: Boolean = false) {
+    if (body.isBlank() && (image || video)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Filled.Photo, null, Modifier.size(14.dp), tint = color)
-            Text(L10n.text("photo"), style = ChatType.footnote, color = color, maxLines = 1)
+            Icon(if (video) Icons.Filled.Videocam else Icons.Filled.Photo, null, Modifier.size(14.dp), tint = color)
+            Text(L10n.text(quoteMediaKey(video)), style = ChatType.footnote, color = color, maxLines = 1)
         }
     } else {
         Text(body.replace('\n', ' '), style = ChatType.footnote, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
@@ -160,7 +164,7 @@ internal fun QuoteBlock(quote: ReplyTo, name: String, onAccent: Boolean, theme: 
         Box(Modifier.width(3.dp).fillMaxHeight().background(bar))
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(name, style = ChatType.caption.copy(fontWeight = FontWeight.SemiBold), color = nameColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            QuoteSnippet(quote.body, quote.image, textColor, 2)
+            QuoteSnippet(quote.body, quote.image, textColor, 2, quote.video)
         }
     }
 }
@@ -183,7 +187,7 @@ internal fun ReplyBar(quote: ReplyTo, name: String, theme: ChatTheme, onCancel: 
                 L10n.text("replyingTo", mapOf("name" to name)), style = ChatType.footnote.copy(fontWeight = FontWeight.SemiBold),
                 color = theme.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            QuoteSnippet(quote.body, quote.image, theme.secondary, 1)
+            QuoteSnippet(quote.body, quote.image, theme.secondary, 1, quote.video)
         }
         Box(
             Modifier.size(28.dp).clip(CircleShape).background(theme.incoming).clickable(onClick = onCancel)
@@ -192,3 +196,6 @@ internal fun ReplyBar(quote: ReplyTo, name: String, theme: ChatTheme, onCancel: 
         ) { Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = theme.secondary) }
     }
 }
+
+/** The L10n key for a body-less quote's label. */
+internal fun quoteMediaKey(video: Boolean) = if (video) "video" else "photo"

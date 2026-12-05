@@ -27,5 +27,5 @@ Pod::Spec.new do |s|
   s.source_files = '*.swift', 'Vendor/Hailbell/**/*.swift'
   # The SDK's privacy manifest, which Xcode merges into the app's privacy report.
   s.resource_bundles = { 'HailbellReactNative_privacy' => ['Vendor/Hailbell/PrivacyInfo.xcprivacy'] }
-  s.frameworks = 'UIKit', 'SwiftUI', 'UserNotifications', 'Combine', 'PhotosUI', 'Security'
+  s.frameworks = 'UIKit', 'SwiftUI', 'UserNotifications', 'Combine', 'PhotosUI', 'Security', 'AVFoundation', 'AVKit'
 end

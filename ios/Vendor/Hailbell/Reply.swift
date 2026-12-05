@@ -8,7 +8,7 @@ struct ReplyBarItem: Equatable {
 }
 
 /// The quoted message at the top of a reply: a thin bar, who wrote it, and up to two lines of it (or
-/// "Photo"). Inside the customer's own accent bubble it takes the bubble's text colour. Tapping it
+/// "Photo" or "Video"). Inside the customer's own accent bubble it takes the bubble's text colour. Tapping it
 /// jumps to the original when it is loaded.
 struct QuoteBlock: View {
     let name: String
@@ -51,7 +51,7 @@ struct QuoteBlock: View {
     }
 }
 
-/// One or two lines of a quote, or a photo icon with "Photo" when it was only images.
+/// One or two lines of a quote, or an icon with "Photo" or "Video" when it was only files.
 struct QuoteSnippet: View {
     let quote: ReplyTo
     let lines: Int
@@ -59,6 +59,8 @@ struct QuoteSnippet: View {
     var body: some View {
         if let text = quote.snippet {
             Text(text).font(.footnote).lineLimit(lines)
+        } else if quote.isVideo {
+            Label(L10n.text("video"), systemImage: "video").font(.footnote).lineLimit(1)
         } else if quote.isPhoto {
             Label(L10n.text("photo"), systemImage: "photo").font(.footnote).lineLimit(1)
         }

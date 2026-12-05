@@ -8,6 +8,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +25,8 @@ internal class Client(private val context: Context, val appId: String, val baseU
         .pingInterval(0, TimeUnit.SECONDS)
         .build()
     private val uploads = http.newBuilder().callTimeout(60, TimeUnit.SECONDS).build()
+    // A 20 MB video on a slow connection takes a while.
+    private val videoUploads = http.newBuilder().callTimeout(5, TimeUnit.MINUTES).build()
 
     suspend fun startSession(identity: Identity): Session {
         val metadata = JSONObject()
@@ -89,6 +92,23 @@ internal class Client(private val context: Context, val appId: String, val baseU
             .post(jpeg.toRequestBody("image/jpeg".toMediaType()))
             .build()
         return execute(uploads, req, "Upload failed").getJSONObject("attachment").getString("id")
+    }
+
+    /**
+     * Uploads one compressed MP4 ([VideoEncoder]) and returns its id. Streams the file, so a 20 MB video
+     * is never held in memory. Errors carry the server's sentence (too long, too big, daily limit).
+     */
+    suspend fun uploadVideo(file: java.io.File, width: Int, height: Int, duration: Double): String {
+        val token = token ?: throw ApiError(401, "Chat is still connecting")
+        val req = Request.Builder().url(url("/v1/attachments"))
+            .header("Authorization", "Bearer $token")
+            .header("X-Filename", "video.mp4")
+            .header("X-Width", width.toString())
+            .header("X-Height", height.toString())
+            .header("X-Duration", String.format(Locale.ROOT, "%.1f", duration))
+            .post(file.asRequestBody("video/mp4".toMediaType()))
+            .build()
+        return execute(videoUploads, req, "Upload failed").getJSONObject("attachment").getString("id")
     }
 
     suspend fun cardAction(messageId: String, action: String) {

@@ -15,6 +15,8 @@ internal data class Session(
     val appearance: Appearance?,
     val team: List<TeamMember>,
     val agentActiveAt: Double?,
+    /** Set when customers may attach a video. Null on older servers or when attachments are off. */
+    val videos: VideoLimits? = null,
 ) {
     companion object {
         fun parse(o: JSONObject) = Session(
@@ -26,7 +28,20 @@ internal data class Session(
             appearance = o.optJSONObject("appearance")?.let(Appearance::parse),
             team = o.optJSONArray("team").objects().map(TeamMember::parse),
             agentActiveAt = o.optDoubleOrNull("agentActiveAt"),
+            videos = o.optJSONObject("videos")?.let(VideoLimits::parse),
         )
+    }
+}
+
+/** How big and how long a video the server takes (`videos` in the session answer). */
+internal data class VideoLimits(val maxBytes: Long, val maxSeconds: Double) {
+    companion object {
+        fun parse(o: JSONObject): VideoLimits? {
+            val bytes = o.optDoubleOrNull("maxBytes")?.toLong() ?: return null
+            val seconds = o.optDoubleOrNull("maxSeconds") ?: return null
+            if (bytes <= 0 || seconds <= 0) return null
+            return VideoLimits(bytes, seconds)
+        }
     }
 }
 
@@ -236,7 +251,8 @@ data class Expect(
 
 /**
  * The message another one replies to, as it was when the reply was sent. The quoted message itself may
- * not be loaded. `image` is true when it had images (its `body` may then be empty).
+ * not be loaded. `image` is true when it had images or videos (its `body` may then be empty), and
+ * `video` is true when every file on it was a video, so a body-less quote reads "Video", not "Photo".
  */
 data class ReplyTo(
     val id: String,
@@ -245,9 +261,14 @@ data class ReplyTo(
     val authorName: String? = null,
     val body: String = "",
     val image: Boolean = false,
+    val video: Boolean = false,
 ) {
+    /** The shape before [video], kept so apps built against an older version still link. */
+    @Deprecated("Use the constructor with video", level = DeprecationLevel.HIDDEN)
+    constructor(id: String, author: String, authorName: String?, body: String, image: Boolean) : this(id, author, authorName, body, image, false)
+
     internal fun json(): JSONObject = JSONObject().put("id", id).put("author", author).putOpt("authorName", authorName)
-        .put("body", body).putOpt("image", if (image) true else null)
+        .put("body", body).putOpt("image", if (image) true else null).putOpt("video", if (video) true else null)
 
     internal companion object {
         /** Null when the snapshot has no id, so a malformed quote never breaks the message. */
@@ -259,10 +280,14 @@ data class ReplyTo(
                 authorName = o.optStringOrNull("authorName")?.takeIf(String::isNotEmpty),
                 body = o.optStringOrNull("body") ?: "",
                 image = o.optBoolean("image", false),
+                video = o.optBoolean("video", false),
             )
         }
 
-        fun of(m: Message) = ReplyTo(m.id, m.author, m.authorName, m.body.take(200), m.attachments.isNotEmpty())
+        fun of(m: Message) = ReplyTo(
+            m.id, m.author, m.authorName, m.body.take(200), m.attachments.isNotEmpty(),
+            video = m.attachments.isNotEmpty() && m.attachments.all { it.isVideo },
+        )
     }
 }
 
@@ -296,12 +321,34 @@ data class BugReport(
     }
 }
 
-/** An image in a message. `url` is relative to the API's base URL. */
-data class Attachment(val id: String, val url: String, val width: Double?, val height: Double?) {
+/**
+ * An image or video in a message. `url` is relative to the API's base URL. A video ([isVideo]) has a
+ * [duration] in seconds; once it is [expired] (removed after 30 days) its file is gone.
+ */
+data class Attachment(
+    val id: String,
+    val url: String,
+    val width: Double?,
+    val height: Double?,
+    /** The MIME type, such as "image/jpeg" or "video/mp4". Null from older servers: an image. */
+    val type: String?,
+    val duration: Double?,
+    val size: Double?,
+    val expired: Boolean,
+) {
+    /** The shape before videos, kept so code built against it still compiles. */
+    constructor(id: String, url: String, width: Double?, height: Double?) : this(id, url, width, height, null, null, null, false)
+
+    val isVideo: Boolean get() = type?.startsWith("video/") == true
+
     internal fun json(): JSONObject = JSONObject().put("id", id).put("url", url).putOpt("width", width).putOpt("height", height)
+        .putOpt("type", type).putOpt("duration", duration).putOpt("size", size).apply { if (expired) put("expired", true) }
 
     internal companion object {
-        fun parse(o: JSONObject) = Attachment(o.getString("id"), o.getString("url"), o.optDoubleOrNull("width"), o.optDoubleOrNull("height"))
+        fun parse(o: JSONObject) = Attachment(
+            o.getString("id"), o.optString("url"), o.optDoubleOrNull("width"), o.optDoubleOrNull("height"),
+            o.optStringOrNull("type"), o.optDoubleOrNull("duration"), o.optDoubleOrNull("size"), o.optBoolOrNull("expired") ?: false,
+        )
     }
 }
 

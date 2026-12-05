@@ -29,7 +29,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.5.1"
+    const val SDK_VERSION = "1.6.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
@@ -192,6 +192,19 @@ object Hailbell {
             runCatching { client?.registerPush(token) }
             HailbellPush.subscribe(token)
         }
+    }
+
+    /**
+     * Sends [text] into the user's chat as their own message, without opening the chat screen: for a
+     * "Report this" or "Send feedback" button that only needs a confirmation. Waits for the session
+     * when it hasn't started yet. Throws when Hailbell isn't configured or the message can't be sent
+     * (offline, a server error); on success the message is in the chat like one they typed.
+     */
+    suspend fun sendMessage(text: String) {
+        require(text.isNotBlank()) { "Empty message" }
+        if (!isConfigured) throw ApiError(0, "Hailbell is not configured")
+        if (client?.token == null) refreshSession()
+        chat.sendText(text)
     }
 
     /** Opens the chat over the given activity. */

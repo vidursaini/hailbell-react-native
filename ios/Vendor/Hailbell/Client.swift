@@ -10,6 +10,26 @@ struct Session: Decodable {
     let appearance: Appearance?
     let team: [TeamMember]?
     let agentActiveAt: Double?
+    /// Present when this chat takes videos (see `VideoLimits`).
+    var videos: VideoLimits? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case token, conversationId, unread, appName, assistant, appearance, team, agentActiveAt, videos
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        token = try c.decode(String.self, forKey: .token)
+        conversationId = try c.decode(String.self, forKey: .conversationId)
+        unread = try c.decode(Int.self, forKey: .unread)
+        appName = try c.decode(String.self, forKey: .appName)
+        assistant = try c.decodeIfPresent(Assistant.self, forKey: .assistant)
+        appearance = try c.decodeIfPresent(Appearance.self, forKey: .appearance)
+        team = try c.decodeIfPresent([TeamMember].self, forKey: .team)
+        agentActiveAt = try c.decodeIfPresent(Double.self, forKey: .agentActiveAt)
+        // A malformed field means no video button, never a failed session.
+        videos = (try? c.decodeIfPresent(VideoLimits.self, forKey: .videos)) ?? nil
+    }
 }
 
 /// Set when an AI may answer before a person does, so the chat can say so (App Store guideline 5.1.2(i)).
@@ -178,21 +198,26 @@ public struct ReplyTo: Codable, Equatable {
     public let authorName: String?
     /// Empty when the quoted message was only images.
     public let body: String
-    /// True when the quoted message had images.
+    /// True when the quoted message had images (or videos, so older SDKs still show "Photo").
     public let image: Bool?
+    /// True when every file on the quoted message was a video. Older servers leave it out.
+    public let video: Bool?
 
-    init(id: String, author: String, authorName: String?, body: String, image: Bool?) {
+    init(id: String, author: String, authorName: String?, body: String, image: Bool?, video: Bool? = nil) {
         self.id = id
         self.author = author
         self.authorName = authorName
         self.body = body
         self.image = image
+        self.video = video
     }
 
     /// The quote a reply to `message` will carry, built on the device for the message on its way.
     init(_ message: Message) {
+        let files = message.attachments
         self.init(id: message.id, author: message.author, authorName: message.authorName,
-                  body: String(message.body.prefix(200)), image: message.attachments.isEmpty ? nil : true)
+                  body: String(message.body.prefix(200)), image: files.isEmpty ? nil : true,
+                  video: !files.isEmpty && files.allSatisfy(\.isVideo) ? true : nil)
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,6 +227,7 @@ public struct ReplyTo: Codable, Equatable {
         authorName = try c.decodeIfPresent(String.self, forKey: .authorName)
         body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
         image = try c.decodeIfPresent(Bool.self, forKey: .image)
+        video = try c.decodeIfPresent(Bool.self, forKey: .video)
     }
 
     /// One line of the quoted text, or nil when it was only images (see `image`).
@@ -210,7 +236,8 @@ public struct ReplyTo: Codable, Equatable {
         return line.isEmpty ? nil : line
     }
 
-    var isPhoto: Bool { snippet == nil && image == true }
+    var isVideo: Bool { snippet == nil && video == true }
+    var isPhoto: Bool { snippet == nil && image == true && video != true }
 }
 
 /// What a bug report says about where it came from. Every field is optional, since the server may
@@ -228,12 +255,36 @@ public struct ReportDetails: Codable, Equatable {
     public let screens: [String]?
 }
 
-/// An image in a message. `url` is relative to the API's base URL.
+/// An image or a video in a message. `url` is relative to the API's base URL. Every field after
+/// `url` is optional, so older servers and messages still decode.
 public struct Attachment: Codable, Equatable {
     public let id: String
     public let url: String
     public let width: Double?
     public let height: Double?
+    /// "image/jpeg", "video/mp4"… Nil on servers that predate videos (those are always images).
+    public let type: String?
+    /// The video's length in seconds.
+    public let duration: Double?
+    /// The file's size in bytes.
+    public let size: Double?
+    /// True once the server removed the file (videos are kept 30 days). `url` then answers 410.
+    public let expired: Bool?
+
+    init(id: String, url: String, width: Double? = nil, height: Double? = nil, type: String? = nil,
+         duration: Double? = nil, size: Double? = nil, expired: Bool? = nil) {
+        self.id = id
+        self.url = url
+        self.width = width
+        self.height = height
+        self.type = type
+        self.duration = duration
+        self.size = size
+        self.expired = expired
+    }
+
+    var isVideo: Bool { type?.lowercased().hasPrefix("video/") == true }
+    var isExpired: Bool { expired == true }
 }
 
 /// A message from you with a button: a review request (opens `url`), an offer (opens `placement`) or
@@ -321,6 +372,31 @@ final class Client {
         req.setValue(String(width), forHTTPHeaderField: "X-Width")
         req.setValue(String(height), forHTTPHeaderField: "X-Height")
         let (data, response) = try await URLSession.shared.upload(for: req, from: jpeg)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw APIError(status: status, message: message ?? "Upload failed (\(status))")
+        }
+        struct Out: Decodable { let attachment: Attachment }
+        return try JSONDecoder().decode(Out.self, from: data).attachment.id
+    }
+
+    /// Uploads one compressed MP4 from disk and returns its id. The server's error sentence (too
+    /// long, too many today, videos off) comes back as the error's text.
+    func upload(video: PreparedVideo) async throws -> String {
+        guard let url = URL(string: "/v1/attachments", relativeTo: baseURL), let token else {
+            throw APIError(status: 401, message: "Chat is still connecting")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 180
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
+        req.setValue("video.mp4", forHTTPHeaderField: "X-Filename")
+        req.setValue(String(video.width), forHTTPHeaderField: "X-Width")
+        req.setValue(String(video.height), forHTTPHeaderField: "X-Height")
+        req.setValue(String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), video.duration), forHTTPHeaderField: "X-Duration")
+        let (data, response) = try await URLSession.shared.upload(for: req, fromFile: video.url)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String

@@ -95,8 +95,9 @@ struct ChatView: View {
                             Text(error).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
                         }
                         Composer(placeholder: model.appearance.placeholder ?? L10n.text("placeholder"),
-                                 allowsPhotos: model.appearance.attachments != false, theme: theme,
-                                 onTyping: { model.typing() }, onSend: { model.send($0, images: $1) }, focused: $composing,
+                                 allowsPhotos: model.appearance.attachments != false, videoLimits: model.videoLimits, theme: theme,
+                                 onTyping: { model.typing() }, onSend: { model.send($0, images: $1, video: $2) },
+                                 onError: { model.errorText = $0 }, focused: $composing,
                                  reply: model.replyingTo.map { ReplyBarItem(name: model.replyName(ReplyTo($0)), quote: ReplyTo($0)) },
                                  onCancelReply: { model.cancelReply() })
                     }
@@ -246,6 +247,12 @@ private struct PendingRow: View {
                     .frame(maxWidth: 220, maxHeight: 280)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .opacity(item.failed ? 1 : 0.6)
+            }
+            if let video = item.video {
+                // Taps go to the row (retry when it failed), not to the player.
+                VideoTile(url: video.url, poster: video.poster, width: Double(video.width), height: Double(video.height),
+                          duration: video.duration, sending: !item.failed)
+                    .allowsHitTesting(false)
             }
             if !item.body.isEmpty {
                 Bubble(text: item.body, mine: true, theme: theme, sending: !item.failed, failed: item.failed, quote: quote, onQuote: onQuote)

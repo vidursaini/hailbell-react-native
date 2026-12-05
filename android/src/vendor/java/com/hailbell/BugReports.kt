@@ -15,6 +15,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,7 +160,12 @@ internal object BugReports {
         }.getOrNull().also { bitmap.recycle() }
     }
 
-    /** The window as it is on screen. PixelCopy sees what the GPU drew; drawing the views is the fallback. */
+    /**
+     * The window as it is on screen. Flutter draws into a [SurfaceView]. PixelCopy of the window
+     * misses that surface and returns success with a black bitmap, so the largest surface is copied
+     * first. A [TextureView] is next, because its pixels are not in the window copy either.
+     * PixelCopy of a window needs Android 8. Android 7 draws the views.
+     */
     private fun capture(activity: Activity, done: (Bitmap?) -> Unit) {
         val window = activity.window
         val view = window?.decorView
@@ -166,16 +176,72 @@ internal object BugReports {
             return done(null)
         }
         fun drawn(): Bitmap? = runCatching { bitmap.eraseColor(0); view.draw(Canvas(bitmap)); bitmap }.getOrNull()
-        // PixelCopy of a window needs Android 8; Android 7 draws the views.
-        if (Build.VERSION.SDK_INT < 26) return done(drawn())
+        val texture = largest(view) { it is TextureView } as TextureView?
+        fun fromTexture(): Bitmap? {
+            val shot = texture?.bitmap ?: return null
+            if (!blank(shot)) return shot
+            shot.recycle()
+            return null
+        }
+        // `bitmap` is the window-sized buffer. A texture copy is a different bitmap, so the unused one is released.
+        fun deliver(shot: Bitmap?) {
+            if (shot !== bitmap) bitmap.recycle()
+            done(shot)
+        }
+        if (Build.VERSION.SDK_INT < 26) return deliver(fromTexture() ?: drawn())
+        val handler = Handler(Looper.getMainLooper())
+        val surface = largest(view) { it is SurfaceView && it.holder.surface.isValid } as SurfaceView?
+        if (surface != null) {
+            try {
+                PixelCopy.request(surface, bitmap, { result ->
+                    if (result == PixelCopy.SUCCESS && !blank(bitmap)) deliver(bitmap)
+                    else fromTexture()?.let(::deliver) ?: copyWindow(window, bitmap, handler, ::drawn, ::deliver)
+                }, handler)
+                return
+            } catch (e: IllegalArgumentException) {
+                // The surface is not ready to copy.
+            }
+        }
+        fromTexture()?.let(::deliver) ?: copyWindow(window, bitmap, handler, ::drawn, ::deliver)
+    }
+
+    /** PixelCopy of [window]. [drawn] is the view-tree fallback when the copy is refused or blank. */
+    private fun copyWindow(window: Window, bitmap: Bitmap, handler: Handler, drawn: () -> Bitmap?, done: (Bitmap?) -> Unit) {
         try {
             PixelCopy.request(window, bitmap, { result ->
-                done(if (result == PixelCopy.SUCCESS) bitmap else drawn())
-            }, Handler(Looper.getMainLooper()))
+                done(if (result == PixelCopy.SUCCESS && !blank(bitmap)) bitmap else drawn())
+            }, handler)
         } catch (e: IllegalArgumentException) {
             // The window has no surface yet.
             done(drawn())
         }
+    }
+
+    /** The biggest view of [match]. Flutter's surface is the whole screen; a small video surface is not. */
+    private fun largest(root: View, match: (View) -> Boolean): View? {
+        var best: View? = null
+        var area = 0
+        fun walk(v: View) {
+            if (match(v) && v.width * v.height > area) {
+                best = v
+                area = v.width * v.height
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        return best
+    }
+
+    /** A copy that came back empty. A real screen has some pixel that is not transparent black. */
+    private fun blank(bitmap: Bitmap): Boolean {
+        if (bitmap.width < 2 || bitmap.height < 2) return true
+        val xs = intArrayOf(bitmap.width / 4, bitmap.width / 2, bitmap.width * 3 / 4)
+        val ys = intArrayOf(bitmap.height / 4, bitmap.height / 2, bitmap.height * 3 / 4)
+        for (y in ys) for (x in xs) {
+            val pixel = bitmap.getPixel(x, y)
+            if (pixel ushr 24 != 0 && pixel and 0xFFFFFF != 0) return false
+        }
+        return true
     }
 
     // shake to report
