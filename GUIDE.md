@@ -163,6 +163,10 @@ The package presents the chat; the app decides where people open it. Use the sam
 
 `Hailbell.open()` shows a full-height sheet: a page sheet on iOS, its own translucent activity on Android. It doesn't stack a second chat if one is open. `Hailbell.close()` closes it.
 
+### Requests (optional)
+
+From 1.4.0, turning on Requests for the app in the dashboard gives it a public board of feature requests with votes and comments. `Hailbell.open()` then shows the screen you put first in the dashboard, the board or the chat, full screen with a button to the other one, so the entry points above need no change. For a row that always opens one of them, such as "Request a feature", call `Hailbell.open({ surface: 'requests' })` or `Hailbell.open({ surface: 'chat' })`. A component that embeds the board in your own screen isn't in this release.
+
 ### Bug reports (optional)
 
 Off by default. A report lands in the customer's chat, tagged as a bug report, with a screenshot they can mark up or remove, their description, the app version and build, device, OS, locale and the last 10 screens you named.

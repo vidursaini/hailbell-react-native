@@ -7,6 +7,17 @@ export interface ConfigureOptions {
   baseUrl?: string;
 }
 
+/** A screen `Hailbell.open` can show: the public board of feature requests, or the private chat. */
+export type HailbellSurface = 'requests' | 'chat';
+
+export interface OpenOptions {
+  /**
+   * Open this screen directly, whatever the dashboard puts first. When the dashboard has it off, the
+   * one that is on opens instead, so a chat-only app always gets the chat.
+   */
+  surface?: HailbellSurface;
+}
+
 /** `identify` with your own sign-in. Only `identityToken` links the chat to the account across devices. */
 export interface IdentifyOptions {
   userId?: string | null;

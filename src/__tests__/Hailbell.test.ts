@@ -42,7 +42,16 @@ describe('configure and the chat screen', () => {
     api.Hailbell.open();
     api.Hailbell.close();
     expect(native.open).toHaveBeenCalledTimes(1);
+    expect(native.open).toHaveBeenCalledWith(null);
     expect(native.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens one screen when asked, and follows the dashboard otherwise', () => {
+    api.Hailbell.open({ surface: 'requests' });
+    api.Hailbell.open({ surface: 'chat' });
+    api.Hailbell.open({});
+    api.Hailbell.open({ surface: 'billing' as never });
+    expect(native.open.mock.calls).toEqual([['requests'], ['chat'], [null], [null]]);
   });
 
   it('is the default export too', () => {

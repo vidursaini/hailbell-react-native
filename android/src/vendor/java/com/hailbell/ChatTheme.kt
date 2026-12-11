@@ -9,13 +9,14 @@ import androidx.compose.ui.unit.sp
  * The chat's colors for the current light or dark mode, from the appearance set in the dashboard.
  * Anything unset falls back to the iOS system colors, so both apps' chats look the same.
  */
-internal class ChatTheme(appearance: Appearance, val dark: Boolean) {
+internal class ChatTheme(appearance: Appearance, val dark: Boolean, raised: Boolean = true) {
     private val p = if (dark) appearance.dark else appearance.light
     val accent = hex(p?.accent) ?: Color(0xFF007AFF)
     val onAccent = hex(p?.onAccent) ?: Color.White
-    // iOS raises its dark system colors inside a sheet, which is where the chat always is.
-    val background = hex(p?.background) ?: if (dark) Color(0xFF1C1C1E) else Color.White
-    val incoming = hex(p?.incoming) ?: if (dark) Color(0xFF2C2C2E) else Color(0xFFF2F2F7)
+    // iOS raises its dark system colors inside a sheet, which is where the chat is on its own. With
+    // Requests on, the screen covers the app instead ([raised] false) and takes the base colors.
+    val background = hex(p?.background) ?: if (dark) (if (raised) Color(0xFF1C1C1E) else Color.Black) else Color.White
+    val incoming = hex(p?.incoming) ?: if (dark) (if (raised) Color(0xFF2C2C2E) else Color(0xFF1C1C1E)) else Color(0xFFF2F2F7)
     val incomingText = hex(p?.incomingText) ?: primary(dark)
     /** What the sheet and its bars are painted with. */
     val surface = background
@@ -45,4 +46,5 @@ internal object ChatType {
     val footnote = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
     val caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
     val caption2 = TextStyle(fontSize = 11.sp, lineHeight = 13.sp)
+    val title3 = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 25.sp)
 }

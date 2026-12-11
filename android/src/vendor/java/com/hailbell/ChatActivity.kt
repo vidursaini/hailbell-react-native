@@ -68,14 +68,12 @@ class ChatActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        visible = true
-        Hailbell.chat.appeared()
+        ChatPresence.enter(this)
     }
 
     override fun onStop() {
         super.onStop()
-        visible = false
-        Hailbell.chat.disappeared()
+        ChatPresence.leave(this)
     }
 
     private fun close() {
@@ -91,6 +89,28 @@ class ChatActivity : ComponentActivity() {
         @JvmStatic
         var visible = false
             internal set
+    }
+}
+
+/**
+ * Which screens show the chat right now: this sheet, or the chat inside the Requests screen
+ * (RequestsActivity). The chat counts as on screen, with its live socket and read receipts, while
+ * at least one does. A reply tapped while the Requests screen shows the chat opens this sheet over
+ * it, and the one that leaves first must not turn the other's chat off.
+ */
+internal object ChatPresence {
+    private val showing = HashSet<Any>()
+
+    fun enter(who: Any) {
+        showing.add(who)
+        ChatActivity.visible = true
+        Hailbell.chat.appeared()
+    }
+
+    fun leave(who: Any) {
+        if (!showing.remove(who) || showing.isNotEmpty()) return
+        ChatActivity.visible = false
+        Hailbell.chat.disappeared()
     }
 }
 

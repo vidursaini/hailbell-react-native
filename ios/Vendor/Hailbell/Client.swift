@@ -12,9 +12,11 @@ struct Session: Decodable {
     let agentActiveAt: Double?
     /// Present when this chat takes videos (see `VideoLimits`).
     var videos: VideoLimits? = nil
+    /// Present when the dashboard turned Requests on (see `RequestsConfig`). Nil is chat only.
+    var requests: RequestsConfig? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case token, conversationId, unread, appName, assistant, appearance, team, agentActiveAt, videos
+        case token, conversationId, unread, appName, assistant, appearance, team, agentActiveAt, videos, requests
     }
 
     init(from decoder: Decoder) throws {
@@ -29,6 +31,8 @@ struct Session: Decodable {
         agentActiveAt = try c.decodeIfPresent(Double.self, forKey: .agentActiveAt)
         // A malformed field means no video button, never a failed session.
         videos = (try? c.decodeIfPresent(VideoLimits.self, forKey: .videos)) ?? nil
+        // Same for Requests: a field this SDK can't read (a mode added later) leaves the app chat only.
+        requests = (try? c.decodeIfPresent(RequestsConfig.self, forKey: .requests)) ?? nil
     }
 }
 

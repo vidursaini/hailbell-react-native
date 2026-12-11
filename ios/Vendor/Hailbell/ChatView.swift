@@ -1,13 +1,28 @@
 import SwiftUI
 
+/// What changes around the chat when Requests is on. The defaults are the chat on its own, exactly
+/// as it was before Requests existed.
+struct ChatChrome {
+    /// Pushed from the board: a back button at the start of the header instead of the close button.
+    var back = false
+    /// Opens the board, from a button in the header (the chat is the first screen).
+    var onRequests: (() -> Void)? = nil
+    /// The owner's word for "Requests", on that button.
+    var requestsLabel: String? = nil
+    /// The board is public and the chat is not, so an empty chat says who reads it.
+    var teamIntro = false
+}
+
 struct ChatView: View {
     @ObservedObject var model: ChatModel
+    var chrome = ChatChrome()
     @State private var composing = false
     /// The message a tapped quote jumped to, tinted for a moment.
     @State private var highlighted: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let theme = ChatTheme(model.appearance, dark: scheme == .dark)
@@ -140,6 +155,15 @@ struct ChatView: View {
     /// Like the web widget: the support mark and photo of who replies, the app's name, and who reads the messages.
     private func header(_ theme: ChatTheme) -> some View {
         HStack(spacing: 12) {
+            if chrome.back {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.backward").font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .glassCircleButton(theme)
+                .accessibilityLabel(L10n.text("back"))
+            }
             // The support mark, with the photo of who replies just overlapping it, like Intercom's team stack.
             HStack(spacing: -8) {
                 if hasPhoto {
@@ -158,19 +182,45 @@ struct ChatView: View {
                 Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+            if let onRequests = chrome.onRequests { requestsButton(theme, onRequests) }
+            if !chrome.back {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 32)
+                }
+                .glassCircleButton(theme)
+                .accessibilityLabel(L10n.text("close"))
             }
-            .glassCircleButton(theme)
-            .accessibilityLabel(L10n.text("close"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 12)
         .background(theme.surface)
         .overlay(alignment: .bottom) { if !theme.glass { Divider() } }
+    }
+
+    /// "Requests", in the header of a chat that is the first screen. At the largest text sizes it is
+    /// the icon alone, so the title keeps its room.
+    private func requestsButton(_ theme: ChatTheme, _ action: @escaping () -> Void) -> some View {
+        let title = RequestsConfig.title(chrome.requestsLabel)
+        return Button(action: action) {
+            Group {
+                if typeSize.isAccessibilitySize {
+                    Image(systemName: "lightbulb.fill").font(.system(size: 13, weight: .semibold))
+                } else {
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+            }
+            .foregroundStyle(theme.accent)
+            .padding(.horizontal, typeSize.isAccessibilitySize ? 0 : 11)
+            .frame(minWidth: 32, minHeight: 32)
+            .background(theme.accent.opacity(0.14), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(TapStyle())
+        .fixedSize()
+        .accessibilityLabel(title)
     }
 
     private var hasPhoto: Bool { model.bundledPhoto != nil || (model.teamPhoto ?? avatarURL) != nil }
@@ -197,9 +247,14 @@ struct ChatView: View {
     /// AI replies are also labeled "AI" in the chat.
     private func intro(_ theme: ChatTheme) -> some View {
         VStack(spacing: 6) {
-            Text(model.appearance.welcomeTitle ?? L10n.text("welcomeTitle")).font(.headline)
-            if let text = model.appearance.welcomeText {
+            Text(model.appearance.welcomeTitle ?? L10n.text(chrome.teamIntro ? "teamIntroTitle" : "welcomeTitle")).font(.headline)
+            if let text = model.appearance.welcomeText ?? (chrome.teamIntro ? L10n.text("teamIntroText") : nil) {
                 Text(text).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            if chrome.teamIntro {
+                // Beside a public board, say plainly that this part is private.
+                Label(L10n.text("teamIntroPrivate"), systemImage: "lock.fill")
+                    .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
             }
             if model.assistant != nil {
                 Text(L10n.text("aiShort")).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)

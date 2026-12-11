@@ -37,6 +37,9 @@ export default function App() {
 
           <Section title="Chat">
             <Row label="Chat with us" onPress={() => openChat('profile_row')} badge={unread} />
+            {/* With Requests on in the dashboard, "Chat with us" opens the screen the dashboard puts first. These two always open one. */}
+            <Row label="Request a feature" onPress={() => Hailbell.open({ surface: 'requests' })} />
+            <Row label="Message the team" onPress={() => Hailbell.open({ surface: 'chat' })} />
             <Row label="Sign in as a test user" onPress={() => {
               Hailbell.identify({ userId: 'user_123', name: 'Test User', email: 'test@example.com' });
               setStatus('Identified (no identity token, so the chat stays tied to this install).');

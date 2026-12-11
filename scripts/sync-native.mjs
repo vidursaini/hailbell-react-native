@@ -76,9 +76,15 @@ const GRADLE_DEPS = 'android/src/vendor/dependencies.gradle';
 function dependenciesGradle() {
   const kts = fs.readFileSync(path.join(sdk, GRADLE_KTS), 'utf8');
   const platforms = Object.fromEntries([...kts.matchAll(/val (\w+) = platform\("([^"]+)"\)/g)].map((m) => [m[1], m[2]]));
+  // Version numbers the Kotlin file keeps in a val, such as `val media3 = "1.6.1"`. The Groovy file
+  // has no such val, so each `$media3` is written out as the number.
+  const versions = Object.fromEntries([...kts.matchAll(/val (\w+) = "([^"$]+)"/g)].map((m) => [m[1], m[2]]));
   const lines = [];
   for (const m of kts.matchAll(/^\s*implementation\(([^)]*\)?)\)/gm)) {
-    const arg = m[1].trim();
+    const arg = m[1].trim().replace(/\$\{?(\w+)\}?/g, (ref, name) => {
+      if (!(name in versions)) throw new Error(`sync-native: ${ref} in ${GRADLE_KTS} is not a val with a plain version`);
+      return versions[name];
+    });
     if (platforms[arg]) lines.push(`  implementation platform("${platforms[arg]}")`);
     else if (/^"[^"]+"$/.test(arg)) lines.push(`  implementation ${arg}`);
     else throw new Error(`sync-native: can't read dependency ${arg} in ${GRADLE_KTS}`);

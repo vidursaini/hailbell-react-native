@@ -18,7 +18,8 @@ Hailbell.open();
 | API | Use |
 | --- | --- |
 | `Hailbell.configure({ appId, baseUrl? })` | Call once at launch. With the config plugin's `appId`, the native side configures before JS runs and this does nothing. |
-| `Hailbell.open()` / `Hailbell.close()` | Shows the native chat as a full-height sheet / closes it. `open` never stacks a second chat. |
+| `Hailbell.open()` / `Hailbell.close()` | Shows the native chat as a full-height sheet / closes it. With Requests on, `open` shows the screen the dashboard puts first. `open` never stacks a second chat. |
+| `Hailbell.open({ surface })` | 1.4.0. Opens one screen directly: `'requests'` for the board, `'chat'` for the chat. |
 | `Hailbell.identify({ userId, name, email, identityToken })` | Who the user is. Only `identityToken`, an HS256 JWT signed with the app's identity secret, links the chat across devices. |
 | `Hailbell.identify({ name, email, firebaseIdToken })` | For Firebase Auth: `firebaseIdToken` returns the current ID token (or a promise of it). Hailbell calls it for every session. |
 | `Hailbell.setMetadata(record)` | Context beside the chat, merged with earlier values. Numbers and booleans are sent as text; `null` is left out. |
@@ -41,6 +42,23 @@ Hailbell.open();
 | `Hailbell.darkMode` | `null` follows the phone; `true` or `false` fixes the chat's look. |
 | `Hailbell.asksForNotifications` | Default true. Set false if your app asks for notification permission itself. |
 | `Hailbell.push` | The same object as `HailbellPush`. |
+
+## Requests
+
+From 1.4.0 your app can have a Requests board: a public list where users post feature requests, upvote them and comment, and your team answers with a Team badge and moves each request through a status. It is the native screen from the iOS and Android SDKs (1.7.0), like the chat.
+
+You turn it on in the Hailbell dashboard, per app, and pick which screen opens first: the board (with a button to the chat), the chat (with a button to the board), or the board only. `Hailbell.open()` follows that choice, so an app that already calls `open()` gets the board without a code change once it ships with 1.4.0. A chat-only app needs no change either: `open()` keeps showing the chat as a sheet.
+
+To open one screen whatever the dashboard puts first:
+
+```ts
+Hailbell.open({ surface: 'requests' });   // the board
+Hailbell.open({ surface: 'chat' });       // the chat
+```
+
+If the dashboard has that screen off, the one that is on opens instead. A tapped reply notification always opens the chat, and `Hailbell.close()` closes the Requests screen too.
+
+Not in this release: a component that places the board inside your own screen, for example as a tab. The board opens over the app, full screen, with its own close button. Native apps can embed it (`HailbellRequestsView` in SwiftUI, `HailbellRequests` in Compose).
 
 ## HailbellPush
 

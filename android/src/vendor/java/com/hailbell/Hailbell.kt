@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Interceptor
 import java.io.IOException
 
@@ -29,7 +30,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.6.0"
+    const val SDK_VERSION = "1.7.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
@@ -46,6 +47,15 @@ object Hailbell {
 
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val chat = ChatModel()
+
+    /** The Requests board's data (RequestsStore.kt). */
+    internal val requests = RequestsStore(scope, RequestsDisk.Background())
+
+    /**
+     * What the dashboard chose for Requests: the server's last answer, or the copy saved on the phone
+     * until it answers. Null is chat only.
+     */
+    internal val requestsConfig = MutableStateFlow<RequestsConfig?>(null)
     internal var client: Client? = null
         private set
     internal lateinit var context: Context
@@ -111,6 +121,11 @@ object Hailbell {
         this.context = context.applicationContext
         client = Client(this.context, appId, baseUrl)
         chat.attach()
+        // The mode saved from the last session, so open() knows its first screen before the network answers.
+        requestsConfig.value = RequestsConfig.decode(Client.prefs(this.context).getString(RequestsConfig.key(appId), null))
+        requests.attach(appId, this.context.cacheDir)
+        requests.api = { client?.let(::ClientRequestsApi) }
+        requests.reconnect = ::reconnectNow
         HailbellPush.createChannel(this.context)
         BugReports.watch(this.context)
         scope.launch { refreshSession() }
@@ -124,8 +139,15 @@ object Hailbell {
     @JvmStatic
     @JvmOverloads
     fun identify(userId: String? = null, name: String? = null, email: String? = null, identityToken: String? = null) {
-        identity = identity.copy(userId = userId, name = name, email = email, identityToken = identityToken, firebaseIdToken = null)
-        scope.launch { refreshSession() }
+        // On the main thread, in the order the app called, whatever thread it called from: the board
+        // is emptied for a new person before their session is asked for, and no older session that
+        // answers late can show its rows as theirs.
+        scope.launch {
+            identity = identity.copy(userId = userId, name = name, email = email, identityToken = identityToken, firebaseIdToken = null)
+            // A different user than the saved board's, without reset() in between: empty it as reset() does.
+            requests.adopt(userId)
+            refreshSession()
+        }
     }
 
     /**
@@ -136,23 +158,33 @@ object Hailbell {
      * Hailbell asks for a fresh one each time it starts a session. Call [reset] on sign-out.
      */
     fun identify(name: String? = null, email: String? = null, firebaseIdToken: suspend () -> String?) {
-        identity = identity.copy(userId = null, identityToken = null, name = name, email = email, firebaseIdToken = firebaseIdToken)
-        scope.launch { refreshSession() }
+        scope.launch {
+            identity = identity.copy(userId = null, identityToken = null, name = name, email = email, firebaseIdToken = firebaseIdToken)
+            // Only the server learns who the token is for, so this may be another person: the board
+            // (votes, "mine", hidden authors) is emptied and loads again with their session.
+            requests.adoptAnyone()
+            refreshSession()
+        }
     }
 
     /** Extra context shown next to the conversation, e.g. mapOf("plan" to "free"). */
     @JvmStatic
     fun setMetadata(metadata: Map<String, String>) {
-        identity = identity.copy(metadata = identity.metadata + metadata)
-        scope.launch { refreshSession() }
+        scope.launch {
+            identity = identity.copy(metadata = identity.metadata + metadata)
+            refreshSession()
+        }
     }
 
     /** Clears the identity, for example on sign-out. The next session starts as this install's anonymous chat. */
     @JvmStatic
     fun reset() {
-        identity = Identity()
-        chat.reset()
-        scope.launch { refreshSession() }
+        scope.launch {
+            identity = Identity()
+            chat.reset()
+            requests.reset()
+            refreshSession()
+        }
     }
 
     /**
@@ -165,9 +197,12 @@ object Hailbell {
         client.deleteData()
         // Forget who they were too. Otherwise the next session signs the same person straight back in
         // and recreates the contact, name and email that were just deleted.
-        identity = Identity(metadata = identity.metadata)
-        chat.reset()
-        refreshSession()
+        withContext(Dispatchers.Main.immediate) {
+            identity = Identity(metadata = identity.metadata)
+            chat.reset()
+            requests.reset()
+            refreshSession()
+        }
     }
 
     /** Records a signal such as "paywall_decline". Signals show next to the chat and drive nudges later. */
@@ -207,10 +242,45 @@ object Hailbell {
         chat.sendText(text)
     }
 
-    /** Opens the chat over the given activity. */
+    /**
+     * Opens Hailbell over the given activity. For a chat-only app that is the chat, as a sheet. With
+     * Requests on in the dashboard it is the screen the dashboard puts first, full screen: the board
+     * of requests (with a button to the chat) or the chat (with a button to the board).
+     */
     @JvmStatic
-    fun open(activity: Activity) {
-        activity.startActivity(Intent(activity, ChatActivity::class.java))
+    fun open(activity: Activity) = show(activity, null, null)
+
+    /**
+     * Opens one screen directly: [HailbellSurface.REQUESTS] for the board, [HailbellSurface.CHAT] for
+     * the chat. When the dashboard has that one off, the one that is on opens instead.
+     */
+    @JvmStatic
+    fun open(activity: Activity, surface: HailbellSurface) = show(activity, surface, null)
+
+    /** Opens the board on one request, for a push about it. Not part of the public API yet. */
+    @InternalHailbellApi
+    @JvmStatic
+    fun openRequest(activity: Activity, requestId: String) = show(activity, HailbellSurface.REQUESTS, requestId)
+
+    /** Takes the server's answer about Requests and saves it for the next launch. */
+    internal fun applyRequests(config: RequestsConfig?, appId: String) {
+        requestsConfig.value = config
+        Client.prefs(context).edit().apply {
+            val saved = RequestsConfig.encode(config)
+            if (saved == null) remove(RequestsConfig.key(appId)) else putString(RequestsConfig.key(appId), saved)
+        }.apply()
+    }
+
+    private fun show(activity: Activity, surface: HailbellSurface?, requestId: String?) {
+        val launch = RequestsLaunch.resolve(requestsConfig.value, surface, requestId)
+        // Chat only: the chat sheet, exactly as before Requests existed.
+        if (!launch.board) {
+            activity.startActivity(Intent(activity, ChatActivity::class.java))
+            return
+        }
+        // singleTop: with the screen already up, it keeps the plan it opened with and only moves to
+        // what was asked for (RequestsActivity.onNewIntent) instead of stacking a second one.
+        activity.startActivity(RequestsActivity.intent(activity, surface, requestId))
     }
 
     /**
@@ -281,18 +351,25 @@ object Hailbell {
 
     internal fun setUnread(count: Int) { _unreadCount.value = count }
 
-    internal suspend fun refreshSession() {
-        val client = client ?: return
+    /** Runs on the main thread, where the chat and the Requests board keep their data. */
+    internal suspend fun refreshSession(): Unit = withContext(Dispatchers.Main.immediate) {
+        val client = client ?: return@withContext
         // configure, setMetadata and identify each start a session, often in the same instant at launch.
         // Only the newest may win: an older anonymous session finishing last would send the signed-in
         // person's messages to the install's anonymous chat.
         val generation = sessionGeneration.incrementAndGet()
+        // The board notes which session this is: one asked for before it was emptied for another
+        // person can't lift its hold, whatever order the answers come in.
+        val boardSession = requests.sessionStarting()
         try {
             val session = client.startSession(identity)
-            if (generation != sessionGeneration.get()) return
+            if (generation != sessionGeneration.get()) return@withContext
             client.token = session.token
             _unreadCount.value = session.unread
+            // A screen that is already up keeps the plan it opened with; this applies from the next open.
+            applyRequests(session.requests, client.appId)
             chat.sessionStarted(session)
+            requests.sessionStarted(boardSession)
             pushToken?.let { token ->
                 runCatching { client.registerPush(token) }
                 HailbellPush.subscribe(token)
@@ -300,11 +377,12 @@ object Hailbell {
             if (placements.isNotEmpty()) runCatching { client.reportPlacements(placements) }
             retryDelay = 2
         } catch (e: Exception) {
-            if (generation != sessionGeneration.get()) return
+            if (generation != sessionGeneration.get()) return@withContext
             // The one place a session failure shows up in logcat, for example a 401 for a Firebase
             // token from the wrong project.
             android.util.Log.w("Hailbell", "Session failed: ${(e as? ApiError)?.status ?: e.javaClass.simpleName} ${e.message}", e.cause)
             chat.failed(e)
+            requests.sessionFailed(boardSession)
             scheduleRetry(e)
         }
     }

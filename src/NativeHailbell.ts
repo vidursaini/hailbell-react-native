@@ -23,7 +23,8 @@ export type NativeEvents = {
 
 export declare class HailbellNativeModule extends NativeModule<NativeEvents> {
   configure(appId: string, baseUrl: string | null): void;
-  open(): void;
+  /** `surface`: "requests" or "chat" opens that screen; null follows the dashboard. */
+  open(surface: string | null): void;
   close(): void;
   identify(userId: string | null, name: string | null, email: string | null, identityToken: string | null): void;
   identifyWithFirebase(name: string | null, email: string | null): void;

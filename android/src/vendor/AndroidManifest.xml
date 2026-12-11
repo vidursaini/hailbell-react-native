@@ -19,6 +19,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Requests (the board, a request, a new request, and the chat beside them) in a screen of
+             its own. Hailbell.open starts it only when the dashboard has Requests on. -->
+        <activity
+            android:name="com.hailbell.RequestsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Hailbell.Requests"
+            android:windowSoftInputMode="adjustResize" />
         <!-- The bug report screen, opened by Hailbell.reportBug and by a shake. -->
         <activity
             android:name="com.hailbell.BugReportActivity"

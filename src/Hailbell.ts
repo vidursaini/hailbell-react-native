@@ -8,6 +8,7 @@ import type {
   ConfigureOptions,
   FirebaseIdentifyOptions,
   IdentifyOptions,
+  OpenOptions,
   PaywallHandler,
   PushPayload,
   PushToken,
@@ -91,12 +92,20 @@ export const Hailbell = {
     getNative()?.configure(options.appId, optional(options.baseUrl));
   },
 
-  /** Opens the chat: a full-height sheet over the app. */
-  open() {
-    getNative()?.open();
+  /**
+   * Opens Hailbell over the app. For a chat-only app that is the chat, as a full-height sheet. With
+   * Requests on in the dashboard it is the screen the dashboard puts first: the board of feature
+   * requests (with a button to the chat) or the chat (with a button to the board).
+   *
+   * `open({ surface: 'requests' })` or `open({ surface: 'chat' })` opens that screen directly. When
+   * the dashboard has it off, the one that is on opens instead.
+   */
+  open(options?: OpenOptions) {
+    const surface = options?.surface;
+    getNative()?.open(surface === 'requests' || surface === 'chat' ? surface : null);
   },
 
-  /** Closes the chat if it is open, for example before showing a paywall drawn in React Native. */
+  /** Closes the chat or the Requests screen if one is open, for example before showing a paywall drawn in React Native. */
   close() {
     getNative()?.close();
   },

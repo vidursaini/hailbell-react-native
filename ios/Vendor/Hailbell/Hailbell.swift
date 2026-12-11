@@ -13,6 +13,11 @@ public final class Hailbell: ObservableObject {
     @Published public private(set) var unreadCount = 0
 
     let chat = ChatModel()
+    /// The Requests board's data (RequestsStore.swift).
+    let requests = RequestsStore()
+    /// What the dashboard chose for Requests: the server's last answer, or the copy saved on the
+    /// phone until it answers. Nil is chat only.
+    @Published private(set) var requestsConfig: RequestsConfig?
     private(set) var client: Client?
     private var identity = Identity()
     private var pushToken: (token: String, sandbox: Bool)?
@@ -45,6 +50,10 @@ public final class Hailbell: ObservableObject {
     /// its own fixed look, so the chat matches the app rather than the system: an always-dark app sets true.
     public static var darkMode: Bool?
 
+    /// How `open()` puts its screen up. `.automatic` (the default) keeps the chat's page sheet for a
+    /// chat-only app and covers the screen, with a close button, when Requests is on.
+    public static var presentation: HailbellPresentation = .automatic
+
     /// When true, shaking the phone opens the report screen (see `reportBug()`). Off by default.
     public static var shakeToReport = false {
         didSet { if shakeToReport { ShakeDetector.install() } }
@@ -57,6 +66,11 @@ public final class Hailbell: ObservableObject {
         let hb = shared
         hb.client = Client(appId: appId, baseURL: baseURL, framework: framework)
         hb.chat.attach(to: hb)
+        // The mode saved from the last session, so open() knows its first screen before the network answers.
+        hb.requestsConfig = RequestsConfig.saved(appId: appId)
+        hb.requests.attach(appId: appId)
+        hb.requests.api = { [weak hb] in hb?.client }
+        hb.requests.reconnect = { [weak hb] in hb?.reconnectNow() }
         if shakeToReport { ShakeDetector.install() }
         Task { await hb.refreshSession() }
     }
@@ -70,6 +84,8 @@ public final class Hailbell: ObservableObject {
         shared.identity.email = email
         shared.identity.identityToken = identityToken
         shared.identity.firebaseIdToken = nil
+        // A different user than the saved board's, without reset() in between: empty it as reset() does.
+        shared.requests.adopt(owner: userId)
         Task { await shared.refreshSession() }
     }
 
@@ -97,6 +113,7 @@ public final class Hailbell: ObservableObject {
     public static func reset() {
         shared.identity = Identity()
         shared.chat.reset()
+        shared.requests.reset()
         Task { await shared.refreshSession() }
     }
 
@@ -110,6 +127,7 @@ public final class Hailbell: ObservableObject {
         // and recreates the contact, name and email that were just deleted.
         shared.identity = Identity(metadata: shared.identity.metadata)
         shared.chat.reset()
+        shared.requests.reset()
         await shared.refreshSession()
     }
 
@@ -165,7 +183,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.6.0"
+    public nonisolated static let sdkVersion = "1.7.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before
@@ -200,7 +218,8 @@ public final class Hailbell: ObservableObject {
     @discardableResult
     public static func handleNotification(_ userInfo: [AnyHashable: Any]) -> Bool {
         guard userInfo["hailbell"] != nil else { return false }
-        shared.open()
+        // A reply is in the chat, whichever screen the dashboard opens first.
+        shared.show(surface: .chat)
         return true
     }
 
@@ -216,20 +235,63 @@ public final class Hailbell: ObservableObject {
         #endif
     }()
 
-    /// Presents the chat as a sheet over the top-most view controller. With the chat already open,
-    /// for example a reply tapped while the app was in the background with the chat on screen, it
-    /// catches that chat up instead of stacking a second one on top.
+    /// Opens Hailbell over the top-most view controller. For a chat-only app that is the chat, as a
+    /// page sheet. With Requests on in the dashboard it is the screen the dashboard puts first: the
+    /// board of requests (with a button to the chat) or the chat (with a button to the board).
+    ///
+    /// With the chat already open, for example a reply tapped while the app was in the background
+    /// with the chat on screen, it catches that chat up instead of stacking a second one on top.
     public func open() {
-        if chat.isOnScreen {
+        show(surface: nil)
+    }
+
+    /// Opens one screen directly: `.requests` for the board, `.chat` for the chat. When the dashboard
+    /// has that one off, the one that is on opens instead.
+    public func open(_ surface: HailbellSurface) {
+        show(surface: surface)
+    }
+
+    /// Opens the board on one request, for a push about it. Not part of the public API yet: reach it
+    /// with `@_spi(HailbellInternal) import Hailbell`.
+    @_spi(HailbellInternal) public func open(requestId: String) {
+        show(surface: .requests, requestId: requestId)
+    }
+
+    /// Takes the server's answer about Requests and saves it for the next launch.
+    func applyRequests(_ config: RequestsConfig?, appId: String, defaults: UserDefaults = .standard) {
+        if requestsConfig != config { requestsConfig = config }
+        RequestsConfig.save(config, appId: appId, in: defaults)
+    }
+
+    /// The screen while Requests is up, so a second `open` moves inside it instead of stacking another.
+    weak var boardHost: BoardHostingController?
+
+    func show(surface: HailbellSurface?, requestId: String? = nil) {
+        let launch = RequestsLaunch.resolve(config: requestsConfig, surface: surface, requestId: requestId)
+        if let host = boardHost, !host.dismissed {
+            // Already up: it keeps the plan it opened with, and only moves to what was asked for.
+            host.navigator.go(to: launch, from: host.launch)
+            chat.catchUp()
+            return
+        }
+        if launch.root == .chat, chat.isOnScreen {
             chat.catchUp()
             return
         }
         guard let top = topViewController() else { return }
-        let host = UIHostingController(rootView: HailbellChatView())
-        host.modalPresentationStyle = .pageSheet
+        let fullScreen = launch.fullScreen(Self.presentation)
+        let host: UIViewController
+        if launch.board {
+            let board = BoardHostingController(launch: launch)
+            boardHost = board
+            host = board
+        } else {
+            host = UIHostingController(rootView: HailbellChatView())
+        }
+        host.modalPresentationStyle = fullScreen ? .fullScreen : .pageSheet
         // The sheet, its grabber and the status bar follow the chat's look too, not only the SwiftUI content.
         if let dark = Self.darkMode { host.overrideUserInterfaceStyle = dark ? .dark : .light }
-        if let sheet = host.sheetPresentationController {
+        if !fullScreen, let sheet = host.sheetPresentationController {
             sheet.prefersGrabberVisible = true
             // Full height straight away: a shorter glass sheet turned solid with a visible jump when the keyboard came up.
             sheet.detents = [.large()]
@@ -311,7 +373,10 @@ public final class Hailbell: ObservableObject {
             guard generation == sessionGeneration else { return }
             client.token = session.token
             unreadCount = session.unread
+            // A screen that is already up keeps the plan it opened with; this applies from the next open.
+            applyRequests(session.requests, appId: client.appId)
             chat.sessionStarted(session)
+            requests.sessionStarted()
             if let push = pushToken {
                 try? await client.registerPush(token: push.token, sandbox: push.sandbox)
                 await HailbellPush.shared.subscribe(token: push.token, sandbox: push.sandbox)
@@ -321,6 +386,7 @@ public final class Hailbell: ObservableObject {
         } catch {
             guard generation == sessionGeneration else { return }
             chat.failed(error)
+            requests.sessionFailed()
             scheduleRetry(after: error)
         }
     }
@@ -360,6 +426,7 @@ struct Identity {
 }
 
 /// The chat screen, for apps that want to place it themselves (in a NavigationStack, a tab, a sheet).
+/// For the Requests board, see `HailbellRequestsView`.
 public struct HailbellChatView: View {
     public init() {}
     public var body: some View {

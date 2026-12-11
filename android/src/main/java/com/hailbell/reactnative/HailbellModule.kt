@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import com.hailbell.Hailbell
 import com.hailbell.HailbellPush
+import com.hailbell.HailbellSurface
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
@@ -70,9 +71,10 @@ class HailbellModule : Module() {
       onMain { HailbellRN.configure(context, appId, baseUrl) }
     }
 
-    Function("open") {
+    // surface: "requests" or "chat" opens that screen; null follows the dashboard.
+    Function("open") { surface: String? ->
       val context = context
-      onMain { HailbellRN.open(appContext.currentActivity, context) }
+      onMain { HailbellRN.open(appContext.currentActivity, context, HailbellRN.surface(surface)) }
     }
 
     Function("close") {
@@ -229,7 +231,8 @@ class HailbellModule : Module() {
     AsyncFunction("handleTap") { userInfo: Map<String, Any?>, _: String? ->
       if (!userInfo.containsKey("hailbell")) return@AsyncFunction null
       val context = context
-      onMain { HailbellRN.open(appContext.currentActivity, context) }
+      // A reply is in the chat, whichever screen the dashboard opens first.
+      onMain { HailbellRN.open(appContext.currentActivity, context, HailbellSurface.CHAT) }
       mapOf("kind" to "chat")
     }
   }

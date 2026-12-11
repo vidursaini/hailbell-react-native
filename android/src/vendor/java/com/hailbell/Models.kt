@@ -17,6 +17,8 @@ internal data class Session(
     val agentActiveAt: Double?,
     /** Set when customers may attach a video. Null on older servers or when attachments are off. */
     val videos: VideoLimits? = null,
+    /** Set while the dashboard has Requests on for this app (see [RequestsConfig]). Null is chat only. */
+    val requests: RequestsConfig? = null,
 ) {
     companion object {
         fun parse(o: JSONObject) = Session(
@@ -29,6 +31,8 @@ internal data class Session(
             team = o.optJSONArray("team").objects().map(TeamMember::parse),
             agentActiveAt = o.optDoubleOrNull("agentActiveAt"),
             videos = o.optJSONObject("videos")?.let(VideoLimits::parse),
+            // A field this SDK can't read (a mode added later, a wrong type) leaves the app chat only.
+            requests = RequestsConfig.parse(o.opt("requests")),
         )
     }
 }

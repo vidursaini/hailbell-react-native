@@ -19,7 +19,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,9 +54,27 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** The chat: header, messages and composer. [onClose] dismisses the sheet. */
+/**
+ * What changes around the chat when Requests is on. The defaults are the chat on its own, exactly
+ * as it was before Requests existed.
+ */
+internal class ChatChrome(
+    /** Opened from the board: a back button at the start of the header instead of the close button. */
+    val back: Boolean = false,
+    /** Opens the board, from a button in the header (the chat is the first screen). */
+    val onRequests: (() -> Unit)? = null,
+    /** The owner's word for "Requests", on that button. */
+    val requestsLabel: String? = null,
+    /** The board is public and the chat is not, so an empty chat says who reads it. */
+    val teamIntro: Boolean = false,
+)
+
+/** The chat: header, messages and composer. [onClose] dismisses the sheet, or goes back when [chrome] says so. */
 @Composable
-internal fun ChatScreen(model: ChatModel, theme: ChatTheme, onClose: () -> Unit, onAllowNotifications: (ask: Boolean?) -> Unit) {
+internal fun ChatScreen(
+    model: ChatModel, theme: ChatTheme, onClose: () -> Unit, onAllowNotifications: (ask: Boolean?) -> Unit,
+    chrome: ChatChrome = ChatChrome(),
+) {
     val messages by model.messages.collectAsState()
     val pending by model.pending.collectAsState()
     val appearance by model.appearance.collectAsState()
@@ -105,13 +130,13 @@ internal fun ChatScreen(model: ChatModel, theme: ChatTheme, onClose: () -> Unit,
     }
 
     Column(Modifier.fillMaxSize().background(theme.surface)) {
-        Header(model, theme, onClose)
+        Header(model, theme, onClose, chrome)
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(), state = list,
             contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (messages.isEmpty() && pending.isEmpty()) {
-                item("intro") { Intro(model, theme) }
+                item("intro") { Intro(model, theme, chrome.teamIntro) }
                 item("topics") { TopicChips(resolveTopics(appearance.topics), theme) { model.send(it) } }
             }
             if (hasMore) item("earlier") {
@@ -189,7 +214,7 @@ internal fun ChatScreen(model: ChatModel, theme: ChatTheme, onClose: () -> Unit,
 
 /** Like the web widget: the support mark and photo of who replies, the app's name, and who reads the messages. */
 @Composable
-private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit) {
+private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit, chrome: ChatChrome) {
     val appearance by model.appearance.collectAsState()
     val team by model.team.collectAsState()
     val appName by model.appName.collectAsState()
@@ -204,6 +229,13 @@ private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit) {
             Modifier.fillMaxWidth().background(theme.surface).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (chrome.back) {
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).background(theme.incoming).clickable(onClick = onClose)
+                        .semantics { contentDescription = L10n.text("back") },
+                    Alignment.Center,
+                ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp), tint = theme.secondary) }
+            }
             // The support mark, with the photo of who replies just overlapping it.
             Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
                 Box {
@@ -221,13 +253,32 @@ private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit) {
                 Text(title, style = ChatType.headline, color = theme.primary, maxLines = 1)
                 Text(appearance.subtitle ?: L10n.text("subtitle"), style = ChatType.footnote, color = theme.secondary, maxLines = 2)
             }
-            Box(
+            chrome.onRequests?.let { RequestsButton(RequestsConfig.title(chrome.requestsLabel), theme, it) }
+            if (!chrome.back) Box(
                 Modifier.size(32.dp).background(theme.incoming, CircleShape).clickable(onClick = onClose)
                     .semantics { contentDescription = L10n.text("close") },
                 Alignment.Center,
             ) { Icon(Icons.Filled.Close, null, Modifier.size(18.dp), tint = theme.secondary) }
         }
         HorizontalDivider(thickness = 0.5.dp, color = theme.separator)
+    }
+}
+
+/**
+ * "Requests", in the header of a chat that is the first screen. At large text sizes it is the icon
+ * alone, so the title keeps its room.
+ */
+@Composable
+private fun RequestsButton(title: String, theme: ChatTheme, onClick: () -> Unit) {
+    val large = LocalDensity.current.fontScale >= 1.3f
+    Box(
+        Modifier.clip(CircleShape).background(theme.accent.copy(alpha = 0.14f)).clickable(onClick = onClick)
+            .defaultMinSize(minWidth = 32.dp, minHeight = 32.dp).padding(horizontal = if (large) 0.dp else 11.dp)
+            .semantics { contentDescription = title },
+        Alignment.Center,
+    ) {
+        if (large) Icon(Icons.Filled.Lightbulb, null, Modifier.size(16.dp), tint = theme.accent)
+        else Text(title, style = ChatType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.accent, maxLines = 1)
     }
 }
 
@@ -251,15 +302,24 @@ private fun PresenceDot(model: ChatModel, theme: ChatTheme, modifier: Modifier) 
  * answers. AI replies are also labeled "AI" in the chat.
  */
 @Composable
-private fun Intro(model: ChatModel, theme: ChatTheme) {
+private fun Intro(model: ChatModel, theme: ChatTheme, teamIntro: Boolean) {
     val appearance by model.appearance.collectAsState()
     val assistant by model.assistant.collectAsState()
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(appearance.welcomeTitle ?: L10n.text("welcomeTitle"), style = ChatType.headline, color = theme.primary, textAlign = TextAlign.Center)
-        appearance.welcomeText?.let { Text(it, style = ChatType.subheadline, color = theme.secondary, textAlign = TextAlign.Center) }
+        Text(appearance.welcomeTitle ?: L10n.text(if (teamIntro) "teamIntroTitle" else "welcomeTitle"), style = ChatType.headline, color = theme.primary, textAlign = TextAlign.Center)
+        (appearance.welcomeText ?: if (teamIntro) L10n.text("teamIntroText") else null)?.let {
+            Text(it, style = ChatType.subheadline, color = theme.secondary, textAlign = TextAlign.Center)
+        }
+        if (teamIntro) {
+            // Beside a public board, say plainly that this part is private.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Filled.Lock, null, Modifier.size(13.dp), tint = theme.secondary)
+                Text(L10n.text("teamIntroPrivate"), style = ChatType.footnote.copy(fontWeight = FontWeight.Medium), color = theme.secondary)
+            }
+        }
         if (assistant != null) Text(L10n.text("aiShort"), style = ChatType.footnote, color = theme.secondary, textAlign = TextAlign.Center)
     }
 }

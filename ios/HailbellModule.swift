@@ -51,8 +51,9 @@ public final class HailbellModule: Module {
       HailbellRN.onMain { HailbellRN.configure(appId: appId, baseURL: baseUrl) }
     }
 
-    Function("open") {
-      HailbellRN.onMain { HailbellRN.open() }
+    // surface: "requests" or "chat" opens that screen; nil follows the dashboard.
+    Function("open") { (surface: String?) in
+      HailbellRN.onMain { HailbellRN.open(surface: HailbellRN.surface(surface)) }
     }
 
     Function("close") {

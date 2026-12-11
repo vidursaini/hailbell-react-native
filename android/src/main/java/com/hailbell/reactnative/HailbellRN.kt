@@ -13,6 +13,8 @@ import android.util.Log
 import com.hailbell.ChatActivity
 import com.hailbell.Hailbell
 import com.hailbell.HailbellPush
+import com.hailbell.HailbellSurface
+import com.hailbell.RequestsActivity
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,6 +27,7 @@ internal object HailbellRN {
   /** The App ID and server Hailbell was configured with, so a second identical call does nothing. */
   private var configured: Pair<String, String>? = null
   private var chat: WeakReference<Activity>? = null
+  private var board: WeakReference<Activity>? = null
   private var lifecycleRegistered = false
 
   fun onApplicationCreate(application: Application) {
@@ -52,31 +55,46 @@ internal object HailbellRN {
     Hailbell.configure(context, appId, base)
   }
 
-  /** Opens the chat over the current activity, or in a new task when there is none (a headless start). */
-  fun open(activity: Activity?, context: Context) {
-    if (chat?.get()?.isFinishing == false) return
+  /** "requests" or "chat" from JS, or null to follow the dashboard. */
+  fun surface(name: String?): HailbellSurface? = when (name) {
+    "requests" -> HailbellSurface.REQUESTS
+    "chat" -> HailbellSurface.CHAT
+    else -> null
+  }
+
+  /**
+   * Opens Hailbell over the current activity: the screen the dashboard puts first, or [surface] when
+   * the app asks for one. With no activity (a headless start) it opens the chat in a new task.
+   */
+  fun open(activity: Activity?, context: Context, surface: HailbellSurface? = null) {
+    // The chat sheet is already up: don't stack a second one. The Requests screen is singleTop and
+    // moves to what was asked for by itself.
+    if (surface != HailbellSurface.REQUESTS && chat?.get()?.isFinishing == false) return
     if (activity != null && !activity.isFinishing) {
-      Hailbell.open(activity)
+      if (surface == null) Hailbell.open(activity) else Hailbell.open(activity, surface)
     } else {
       context.startActivity(Intent(context, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
   }
 
-  /** Closes the chat if it is open, for example before showing a paywall drawn in React Native. */
+  /** Closes the chat or the Requests screen if one is open, for example before showing a paywall drawn in React Native. */
   fun close() {
     chat?.get()?.takeIf { !it.isFinishing }?.finish()
+    board?.get()?.takeIf { !it.isFinishing }?.finish()
   }
 
-  /** Keeps a weak reference to the open chat activity, for [open] and [close]. */
+  /** Keeps a weak reference to the open chat and Requests activities, for [open] and [close]. */
   private fun watchChat(application: Application) {
     if (lifecycleRegistered) return
     lifecycleRegistered = true
     application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
         if (activity is ChatActivity) chat = WeakReference(activity)
+        if (activity is RequestsActivity) board = WeakReference(activity)
       }
       override fun onActivityDestroyed(activity: Activity) {
         if (chat?.get() === activity) chat = null
+        if (board?.get() === activity) board = null
       }
       override fun onActivityStarted(activity: Activity) {}
       override fun onActivityResumed(activity: Activity) {}

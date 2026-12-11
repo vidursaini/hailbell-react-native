@@ -4,7 +4,8 @@ import UIKit
 import UserNotifications
 
 // The vendored Swift SDK (Vendor/Hailbell) compiles into this same pod, so `Hailbell`, `HailbellPush`
-// and `HailbellNotification` are used directly, without an import. Only their public API is used here.
+// and `HailbellNotification` are used directly, without an import. Only their public API is used here,
+// except `BoardHostingController` in `close()`.
 
 /// Everything the React Native module does on the main actor. The Swift SDK is `@MainActor`; React
 /// Native calls arrive on its own threads, so every call is queued on the main queue, in order.
@@ -47,32 +48,44 @@ enum HailbellRN {
 
   // MARK: chat screen
 
-  /// Opens the chat. Right after a cold launch (a tapped reply push) the window may not have a root
-  /// view controller yet, so it tries again for a few seconds. It never stacks a second chat.
+  /// "requests" or "chat" from JS, or nil to follow the dashboard.
+  static func surface(_ name: String?) -> HailbellSurface? {
+    switch name {
+    case "requests": return .requests
+    case "chat": return .chat
+    default: return nil
+    }
+  }
+
+  /// Opens Hailbell: the screen the dashboard puts first, or `surface` when the app asks for one.
+  /// Right after a cold launch (a tapped reply push) the window may not have a root view controller
+  /// yet, so it tries again for a few seconds. It never stacks a second chat, and with the Requests
+  /// screen already up the SDK moves inside it.
   @MainActor
-  static func open(attempt: Int = 0) {
+  static func open(surface: HailbellSurface? = nil, attempt: Int = 0) {
     guard let top = topViewController() else {
       if attempt < 20 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { open(attempt: attempt + 1) } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { open(surface: surface, attempt: attempt + 1) } }
       }
       return
     }
-    if isChat(top) { return }
+    if isChat(top), surface != .requests { return }
     // The chat presents over the top-most view controller. A view controller that is still appearing
     // (a React Native modal mid-animation) can't present yet.
     if top.isBeingPresented || top.isBeingDismissed, attempt < 20 {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { open(attempt: attempt + 1) } }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { open(surface: surface, attempt: attempt + 1) } }
       return
     }
-    Hailbell.shared.open()
+    if let surface { Hailbell.shared.open(surface) } else { Hailbell.shared.open() }
   }
 
-  /// Closes the chat if it is on screen, for example before showing a paywall drawn in React Native.
+  /// Closes the chat or the Requests screen if one is on screen, for example before showing a paywall
+  /// drawn in React Native.
   @MainActor
   static func close() {
     var controller = rootViewController()
     while let presented = controller?.presentedViewController {
-      if isChat(presented) {
+      if isChat(presented) || isBoard(presented) {
         presented.dismiss(animated: true)
         return
       }
@@ -83,6 +96,13 @@ enum HailbellRN {
   @MainActor
   private static func isChat(_ controller: UIViewController) -> Bool {
     controller is UIHostingController<HailbellChatView>
+  }
+
+  /// The Requests screen `Hailbell.shared.open` presents. Its controller is internal to the SDK; the
+  /// copy compiles into this pod, so it can be named here.
+  @MainActor
+  private static func isBoard(_ controller: UIViewController) -> Bool {
+    controller is BoardHostingController
   }
 
   @MainActor
@@ -173,7 +193,8 @@ enum HailbellRN {
   @discardableResult
   static func routeTap(_ userInfo: [AnyHashable: Any], actionId: String?, fromJS: Bool) -> [String: Any]? {
     if userInfo["hailbell"] != nil {
-      open()
+      // A reply is in the chat, whichever screen the dashboard opens first.
+      open(surface: .chat)
       return ["kind": "chat"]
     }
     guard let hb = userInfo["hb"] as? [String: Any], let id = hb["n"] as? String else { return nil }

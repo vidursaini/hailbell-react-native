@@ -180,7 +180,7 @@ internal fun Composer(
 }
 
 /** The frosted look of iOS 26 controls: a light fill, a hairline edge and a soft shadow. */
-private fun glass(modifier: Modifier, shape: androidx.compose.ui.graphics.Shape, theme: ChatTheme): Modifier =
+internal fun glass(modifier: Modifier, shape: androidx.compose.ui.graphics.Shape, theme: ChatTheme): Modifier =
     modifier.shadow(if (theme.dark) 0.dp else 6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.12f))
         .clip(shape)
         .background(if (theme.dark) Color(0xFF2C2C2E) else Color(0xFFFBFBFD))
