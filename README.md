@@ -27,7 +27,7 @@ Hailbell.open();
 | `Hailbell.setPaywallPlacements(list)` | The placements an offer can open. |
 | `Hailbell.onPaywall = (placement, purchased) => {}` | Open the paywall, and call `purchased()` if they buy. `null` turns offers off. |
 | `Hailbell.setPushToken(token, { sandbox? })` | The APNs token on iOS, the FCM token on Android. Takes a string or expo-notifications' `DevicePushToken`. Rejects Expo push tokens. |
-| `Hailbell.handleNotification(payload): boolean` | For a tapped notification from any push library. Opens the chat for a reply, or opens a campaign's link (or hands it to `HailbellPush.onOpen`). False for other notifications. |
+| `Hailbell.handleNotification(payload): boolean` | For a tapped notification from any push library. Opens the chat for a reply, the Requests board on the request for a push about one, or a campaign's link (or hands it to `HailbellPush.onOpen`). False for other notifications. |
 | `Hailbell.unreadCount` | Replies not yet read. |
 | `Hailbell.addUnreadCountListener(fn)` | Calls `fn(count)` on changes; returns `{ remove() }`. |
 | `useHailbellUnread()` | The unread count as a React hook, for a badge. |
@@ -57,6 +57,8 @@ Hailbell.open({ surface: 'chat' });       // the chat
 ```
 
 If the dashboard has that screen off, the one that is on opens instead. A tapped reply notification always opens the chat, and `Hailbell.close()` closes the Requests screen too.
+
+A tapped push about a request (your team commented or changed its status, someone replied, a request the user voted for was completed) opens the board on that request, on iOS and Android, from 1.5.0 (native SDK 1.8.0). The package does it for the notifications it handles (its notification delegate on iOS, the SDK's own notification on Android), and so does `Hailbell.handleNotification(payload)` for a tap your push library reports. It needs no code: `HailbellPush.onOpen` is not called for these while the board is on. After a cold start it waits for JS to `configure` and `identify` and for the session, a few seconds at most, so it opens for the person who is signed in. If the request is gone the board's list opens. If the app's board is off the push is treated like a campaign push: on iOS `HailbellPush.onOpen` gets it, and on Android, where the SDK opens campaign pushes itself, its link opens, or the app. Calling `Hailbell.reset()` at startup while nobody is signed in doesn't cancel the tap; a sign-out or another user does.
 
 Not in this release: a component that places the board inside your own screen, for example as a tab. The board opens over the app, full screen, with its own close button. Native apps can embed it (`HailbellRequestsView` in SwiftUI, `HailbellRequests` in Compose).
 

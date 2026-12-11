@@ -61,6 +61,7 @@ class ChatActivity : ComponentActivity() {
             )
         }
         super.onCreate(savedInstanceState)
+        current = java.lang.ref.WeakReference(this)
         if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
         else @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         setContent { Sheet(onClosed = ::close) }
@@ -76,6 +77,11 @@ class ChatActivity : ComponentActivity() {
         ChatPresence.leave(this)
     }
 
+    override fun onDestroy() {
+        if (current?.get() === this) current = null
+        super.onDestroy()
+    }
+
     private fun close() {
         // Opened from a notification while the app was closed: land in the app, not on the home screen.
         if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
@@ -89,6 +95,9 @@ class ChatActivity : ComponentActivity() {
         @JvmStatic
         var visible = false
             internal set
+
+        /** The chat sheet that is up, if any: a tapped push about a request closes it (PushTaps.kt). */
+        internal var current: java.lang.ref.WeakReference<ChatActivity>? = null
     }
 }
 

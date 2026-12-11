@@ -30,7 +30,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.7.0"
+    const val SDK_VERSION = "1.8.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
@@ -50,6 +50,9 @@ object Hailbell {
 
     /** The Requests board's data (RequestsStore.kt). */
     internal val requests = RequestsStore(scope, RequestsDisk.Background())
+
+    /** Who is using the app: a request push tapped before another person takes over does not open (PushTaps.kt). */
+    internal val person: Person = Person { PushTaps.requests.personChanged() }
 
     /**
      * What the dashboard chose for Requests: the server's last answer, or the copy saved on the phone
@@ -126,6 +129,7 @@ object Hailbell {
         requests.attach(appId, this.context.cacheDir)
         requests.api = { client?.let(::ClientRequestsApi) }
         requests.reconnect = ::reconnectNow
+        requests.ownerChanged = person::boardWasAnothers
         HailbellPush.createChannel(this.context)
         BugReports.watch(this.context)
         scope.launch { refreshSession() }
@@ -143,6 +147,7 @@ object Hailbell {
         // is emptied for a new person before their session is asked for, and no older session that
         // answers late can show its rows as theirs.
         scope.launch {
+            person.identified(identity, userId)
             identity = identity.copy(userId = userId, name = name, email = email, identityToken = identityToken, firebaseIdToken = null)
             // A different user than the saved board's, without reset() in between: empty it as reset() does.
             requests.adopt(userId)
@@ -159,6 +164,7 @@ object Hailbell {
      */
     fun identify(name: String? = null, email: String? = null, firebaseIdToken: suspend () -> String?) {
         scope.launch {
+            person.identifiedWithFirebase(identity)
             identity = identity.copy(userId = null, identityToken = null, name = name, email = email, firebaseIdToken = firebaseIdToken)
             // Only the server learns who the token is for, so this may be another person: the board
             // (votes, "mine", hidden authors) is emptied and loads again with their session.
@@ -180,6 +186,11 @@ object Hailbell {
     @JvmStatic
     fun reset() {
         scope.launch {
+            // An app may call this at every start while nobody is signed in. That changes nobody: a
+            // request push tapped to open the app still opens. It is dropped when someone was
+            // signed in, here or (by the saved board) when the app last ran.
+            val was = identity
+            requests.owned { owned -> person.signedOut(was, owned) }
             identity = Identity()
             chat.reset()
             requests.reset()
@@ -201,6 +212,7 @@ object Hailbell {
             identity = Identity(metadata = identity.metadata)
             chat.reset()
             requests.reset()
+            person.deleted()
             refreshSession()
         }
     }
@@ -257,7 +269,11 @@ object Hailbell {
     @JvmStatic
     fun open(activity: Activity, surface: HailbellSurface) = show(activity, surface, null)
 
-    /** Opens the board on one request, for a push about it. Not part of the public API yet. */
+    /**
+     * Opens the board on one request. Not part of the public API yet. A tapped push about a request
+     * needs no call from the app: the SDK opens it (HailbellPush.handleTap for a notification the
+     * app showed itself).
+     */
     @InternalHailbellApi
     @JvmStatic
     fun openRequest(activity: Activity, requestId: String) = show(activity, HailbellSurface.REQUESTS, requestId)
@@ -349,6 +365,21 @@ object Hailbell {
 
     private val sessionGeneration = java.util.concurrent.atomic.AtomicInteger()
 
+    /** The newest session that has answered (it started, or it failed). Read on the main thread. */
+    private var answeredGeneration = 0
+
+    /**
+     * Configured, and no session is on its way: the newest one has answered. A tapped push about a
+     * request waits for this, so it opens for the person who is signed in now (PushTaps.kt).
+     */
+    internal val sessionSettled: Boolean
+        get() = isConfigured && answeredGeneration != 0 && answeredGeneration == sessionGeneration.get()
+
+    private fun sessionAnswered(generation: Int) {
+        answeredGeneration = generation
+        PushTaps.requests.changed()
+    }
+
     internal fun setUnread(count: Int) { _unreadCount.value = count }
 
     /** Runs on the main thread, where the chat and the Requests board keep their data. */
@@ -361,6 +392,7 @@ object Hailbell {
         // The board notes which session this is: one asked for before it was emptied for another
         // person can't lift its hold, whatever order the answers come in.
         val boardSession = requests.sessionStarting()
+        PushTaps.requests.sessionAsked()
         try {
             val session = client.startSession(identity)
             if (generation != sessionGeneration.get()) return@withContext
@@ -370,6 +402,9 @@ object Hailbell {
             applyRequests(session.requests, client.appId)
             chat.sessionStarted(session)
             requests.sessionStarted(boardSession)
+            // Before a waiting tap goes on: another Firebase user than the last session's drops it.
+            person.sessionServed(identity, session.conversationId)
+            sessionAnswered(generation)
             pushToken?.let { token ->
                 runCatching { client.registerPush(token) }
                 HailbellPush.subscribe(token)
@@ -384,6 +419,8 @@ object Hailbell {
             chat.failed(e)
             requests.sessionFailed(boardSession)
             scheduleRetry(e)
+            // A waiting tap goes on with the saved copy of the board's setting.
+            sessionAnswered(generation)
         }
     }
 

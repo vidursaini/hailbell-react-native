@@ -262,6 +262,23 @@ describe('handleNotification', () => {
     expect(native.handleTap).toHaveBeenCalledWith({ hb: { n: 'ntf_1' } }, null);
   });
 
+  it('on Android hands a push about a request to the SDK, which opens that request', () => {
+    onPlatform('android');
+    const open = jest.spyOn(Linking, 'openURL');
+    native.handleTap.mockResolvedValueOnce({ kind: 'request', requestId: 'req_9' });
+    expect(api.Hailbell.handleNotification({ data: { hb: '{"n":"rqn_1","request":"req_9"}' } })).toBe(true);
+    expect(native.handleTap).toHaveBeenCalledWith({ hb: { n: 'rqn_1', request: 'req_9' } }, null);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('on Android still opens a campaign link itself', () => {
+    onPlatform('android');
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    expect(api.Hailbell.handleNotification({ data: { hb: '{"n":"ntf_1","u":"https://example.com/sale"}' } })).toBe(true);
+    expect(native.handleTap).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith('https://example.com/sale');
+  });
+
   it('on Android opens the chat for a reply a push library showed', () => {
     onPlatform('android');
     api.Hailbell.handleNotification({ data: { hailbell: '1' } });

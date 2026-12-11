@@ -251,8 +251,9 @@ export const Hailbell = {
 
   /**
    * Call when the user taps a notification your push library reports. Returns true when it was
-   * Hailbell's: a chat reply opens the chat, and a campaign push opens its link or goes to
-   * `Hailbell.push.onOpen`. Returns false for other notifications; handle those yourself.
+   * Hailbell's: a chat reply opens the chat, a push about a request opens that request on the
+   * Requests board, and a campaign push opens its link or goes to `Hailbell.push.onOpen`. Returns
+   * false for other notifications; handle those yourself.
    */
   handleNotification(payload: PushPayload): boolean {
     const read = readPayload(payload);
@@ -263,6 +264,14 @@ export const Hailbell = {
       // Android shows campaign pushes itself and opens them through the SDK; a library only reports
       // one in an unusual setup. Open its link so the tap still goes somewhere.
       const hb = typeof read.data.hb === 'string' ? safeJson(read.data.hb) : read.data.hb;
+      // A push about a request: the SDK opens the board on that request.
+      const request = hb && typeof hb === 'object' ? (hb as { request?: unknown }).request : undefined;
+      if (typeof request === 'string' && request) {
+        native
+          .handleTap(toUserInfo(read.data), null)
+          .catch((error) => console.warn('[Hailbell] handleNotification failed', error));
+        return true;
+      }
       const url = hb && typeof hb === 'object' ? (hb as { u?: unknown }).u : undefined;
       if (typeof url === 'string' && url) Linking.openURL(url).catch(() => {});
       return true;

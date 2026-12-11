@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -25,11 +24,15 @@ import java.util.concurrent.TimeUnit
  * Campaign pushes from the dashboard's Push section. They carry `hb` (a JSON string) in the FCM data,
  * where chat replies carry `hailbell`, and `hb_a` with how the notification looks. They are data-only,
  * so the SDK shows each one itself, in the foreground and the background, confirms its delivery, and a
- * tap opens [PushOpenActivity].
+ * tap opens [PushOpenActivity]. A push about a request on the Requests board comes the same way, with
+ * the request's id in `hb` and the replies channel in `hb_a`.
  */
 internal object Campaigns {
     const val CHANNEL = "hailbell_offers"
     const val OPEN_ACTION = "HAILBELL_OPEN_PUSH"
+
+    /** Every notification shown here has a tag that starts with this. */
+    const val TAG = "hbpush"
 
     fun parse(data: Map<String, String>): JSONObject? = parse(data["hb"], data["hb_s"])
 
@@ -45,8 +48,10 @@ internal object Campaigns {
     fun show(context: Context, hb: JSONObject, look: JSONObject?, notificationTitle: String?, notificationBody: String?) {
         val title = notificationTitle ?: look?.optString("t")?.takeIf { it.isNotEmpty() }
         val body = notificationBody ?: look?.optString("b")?.takeIf { it.isNotEmpty() }
+        val request = PushTaps.requestId(hb)
         // Large sends ask only a share of devices to confirm delivery (`r`), as the iOS extension does.
-        if (Math.random() < hb.optDouble("r", 1.0)) {
+        // A push about a request is never confirmed: the server keeps no numbers for those.
+        if (request == null && Math.random() < hb.optDouble("r", 1.0)) {
             Hailbell.scope.launch {
                 // A push can start the app before it configures Hailbell, so wait a few seconds for it.
                 val client = withTimeoutOrNull(5_000) { while (Hailbell.client == null) delay(100); Hailbell.client }
@@ -65,6 +70,8 @@ internal object Campaigns {
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(tap)
+        // A push about a request looks like a chat reply: it shows at once, before Android 8 too.
+        if (request != null) builder.setPriority(NotificationCompat.PRIORITY_HIGH)
         val color = look?.optString("col")?.takeIf { it.isNotEmpty() }?.let { runCatching { android.graphics.Color.parseColor(it) }.getOrNull() }
         (color ?: HailbellPush.accentColor(context))?.let(builder::setColor)
         if (look?.optString("snd") == "none") builder.setSilent(true)
@@ -72,10 +79,20 @@ internal object Campaigns {
         hb.optString("i").takeIf { it.isNotEmpty() }?.let(::image)?.let {
             builder.setLargeIcon(it).setStyle(NotificationCompat.BigPictureStyle().bigPicture(it).setSummaryText(body))
         }
-        val tag = look?.optString("tag")?.takeIf { it.isNotEmpty() }
         @Suppress("MissingPermission") // checked in canNotify
-        NotificationManagerCompat.from(context).notify(tag?.let { "hbpush.$it" } ?: "hbpush", if (tag != null) 0 else hb.getString("n").hashCode(), builder.build())
+        NotificationManagerCompat.from(context).notify(notificationTag(hb, look), if (collapses(hb, look)) 0 else hb.getString("n").hashCode(), builder.build())
     }
+
+    /**
+     * The server's collapse tag, so a newer push replaces the one it follows. Two pushes about one
+     * request always replace each other: without a tag from the server, the request's id is the tag.
+     */
+    fun collapseKey(hb: JSONObject, look: JSONObject?): String? =
+        look?.optString("tag")?.takeIf { it.isNotEmpty() } ?: PushTaps.requestId(hb)
+
+    fun collapses(hb: JSONObject, look: JSONObject?): Boolean = collapseKey(hb, look) != null
+
+    fun notificationTag(hb: JSONObject, look: JSONObject?): String = collapseKey(hb, look)?.let { "$TAG.$it" } ?: TAG
 
     /** The channel the server named, when the app has it, else [HailbellPush.offersChannel]. */
     private fun channel(context: Context, named: String?): String {
@@ -100,22 +117,15 @@ internal object Campaigns {
 }
 
 /**
- * A tapped campaign push: records the open, then opens its link, or the app when it has none. It has
- * no screen of its own and finishes at once.
+ * A tapped campaign push: records the open, then opens its link, or the app when it has none. A
+ * tapped push about a request opens the board on that request instead (PushTaps.kt). It has no
+ * screen of its own and finishes at once.
  */
 class PushOpenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // In the background Android puts the FCM data in the extras, `hb_s` included.
-        val hb = Campaigns.parse(intent.getStringExtra("hb"), intent.getStringExtra("hb_s"))
-        if (hb != null) {
-            Hailbell.scope.launch { runCatching { Hailbell.client?.request("POST", "/v1/push/opened", Campaigns.ping(hb), authorized = false) } }
-        }
-        val link = hb?.optString("u")?.takeIf { it.isNotEmpty() }
-        val next = link?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)).setPackage(packageName).takeIf { i -> i.resolveActivity(packageManager) != null } }
-            ?: link?.let { Intent(Intent.ACTION_VIEW, Uri.parse(it)) }
-            ?: packageManager.getLaunchIntentForPackage(packageName)
-        next?.let { runCatching { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        PushTaps.tapped(this, Campaigns.parse(intent.getStringExtra("hb"), intent.getStringExtra("hb_s")))
         finish()
     }
 }

@@ -5,9 +5,11 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.hailbell.Campaigns
 import com.hailbell.Hailbell
 import com.hailbell.HailbellPush
 import com.hailbell.HailbellSurface
+import com.hailbell.PushTaps
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
@@ -21,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -52,6 +55,10 @@ class HailbellModule : Module() {
     Events("onUnreadCountChange", "onPaywall", "onFirebaseTokenRequest", "onPushOpen")
 
     OnCreate {
+      // React Native is up. A tapped push about a request waits for JS to sign the person in
+      // (PushTaps.appCode has the rules); an app that never calls configure or identify from JS
+      // still gets it opened, two seconds from here.
+      onMain { PushTaps.appCode.codeStarted() }
       scope.launch {
         Hailbell.unreadCount.collect { sendEvent("onUnreadCountChange", mapOf("count" to it)) }
       }
@@ -68,7 +75,12 @@ class HailbellModule : Module() {
 
     Function("configure") { appId: String, baseUrl: String? ->
       val context = context
-      onMain { HailbellRN.configure(context, appId, baseUrl) }
+      onMain {
+        HailbellRN.configure(context, appId, baseUrl)
+        // Not the end of a tapped request push's wait for JS: identify follows in a later turn of
+        // the main thread, and the request must open for the person it signs in.
+        PushTaps.appCode.configured()
+      }
     }
 
     // surface: "requests" or "chat" opens that screen; null follows the dashboard.
@@ -82,12 +94,18 @@ class HailbellModule : Module() {
     }
 
     Function("identify") { userId: String?, name: String?, email: String?, identityToken: String? ->
-      onMain { Hailbell.identify(userId = userId, name = name, email = email, identityToken = identityToken) }
+      onMain {
+        Hailbell.identify(userId = userId, name = name, email = email, identityToken = identityToken)
+        PushTaps.appCode.identified()
+      }
     }
 
     Function("identifyWithFirebase") { name: String?, email: String? ->
       // The SDK calls this for every new session; JS asks Firebase for a current token each time.
-      onMain { Hailbell.identify(name = name, email = email, firebaseIdToken = { firebaseToken() }) }
+      onMain {
+        Hailbell.identify(name = name, email = email, firebaseIdToken = { firebaseToken() })
+        PushTaps.appCode.identified()
+      }
     }
 
     Function("provideFirebaseToken") { requestId: String, token: String? ->
@@ -227,10 +245,22 @@ class HailbellModule : Module() {
     }
 
     // A tapped notification that a push library showed. Campaign pushes open through the SDK's own
-    // activity and never come here; a chat reply opens the chat.
+    // activity and never come here; a chat reply opens the chat, a push about a request that request.
     AsyncFunction("handleTap") { userInfo: Map<String, Any?>, _: String? ->
-      if (!userInfo.containsKey("hailbell")) return@AsyncFunction null
       val context = context
+      // A push about a request (`hb` names it) opens the board on that request. `hb` is the JSON
+      // string FCM delivers, or the object JS made of it.
+      val hb = when (val raw = userInfo["hb"]) {
+        is String -> raw
+        is Map<*, *> -> JSONObject(raw).toString()
+        else -> null
+      }
+      val request = hb?.let { PushTaps.requestId(Campaigns.parse(it, null)) }
+      if (hb != null && request != null) {
+        onMain { HailbellPush.handleTap(context, mapOf("hb" to hb)) }
+        return@AsyncFunction mapOf("kind" to "request", "requestId" to request)
+      }
+      if (!userInfo.containsKey("hailbell")) return@AsyncFunction null
       // A reply is in the chat, whichever screen the dashboard opens first.
       onMain { HailbellRN.open(appContext.currentActivity, context, HailbellSurface.CHAT) }
       mapOf("kind" to "chat")

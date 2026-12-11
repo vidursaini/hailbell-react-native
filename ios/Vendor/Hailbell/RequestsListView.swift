@@ -20,6 +20,7 @@ final class RequestsNavigator: ObservableObject {
     /// and only moves: to a request, to the chat, or back to its first screen.
     func go(to wanted: RequestsLaunch, from current: RequestsLaunch) {
         if let id = wanted.requestId {
+            listInstead = nil
             pending = .detail(id)
         } else if wanted.root != current.root, wanted.root == .chat, current.chatButton {
             pending = .chat
@@ -34,6 +35,9 @@ final class RequestsNavigator: ObservableObject {
 
     /// Counts requests to show the board from a chat that is the first screen.
     @Published var showBoard = 0
+    /// A request a push opened that the server says is gone: its screen closes (or never opens) and
+    /// the list shows instead. It stays until the next request is asked for.
+    @Published var listInstead: String?
 }
 
 /// The Requests list: search, the Open and Done tabs, the sort menu, the rows, and the buttons for a
@@ -59,6 +63,8 @@ struct RequestsBoard: View {
     @State private var composing = false
     @State private var confirm: PostConfirm?
     @State private var openedInitial = false
+    /// The screen that replaces the one that is up, once that one has left.
+    @State private var queued: RequestsRoute?
     @FocusState private var searching: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -143,7 +149,13 @@ struct RequestsBoard: View {
         }
         .onReceive(navigator?.$popToRoot.dropFirst().eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { _ in
             composing = false
+            queued = nil
             routeShown = false
+        }
+        .onReceive(navigator?.$listInstead.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { gone in
+            guard let gone else { return }
+            if queued == .detail(gone) { queued = nil }
+            if routeShown, route == .detail(gone) { routeShown = false }
         }
     }
 
@@ -160,14 +172,20 @@ struct RequestsBoard: View {
     /// Pushes a screen. With another one already pushed it swaps on the next turn of the run loop,
     /// since a stack can't change what one binding shows while it is up.
     private func show(_ next: RequestsRoute) {
+        // A push opened it and the server has since said it is gone: the list stays.
+        if case .detail(let id) = next, navigator?.listInstead == id { return }
         if routeShown, route != next {
             routeShown = false
+            queued = next
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                guard let next = queued else { return }
+                queued = nil
                 route = next
                 routeShown = true
             }
             return
         }
+        queued = nil
         route = next
         routeShown = true
     }

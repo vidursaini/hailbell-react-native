@@ -4,6 +4,8 @@ import { NativeModule, requireOptionalNativeModule } from 'expo';
 export type NativeTap =
   | { kind: 'chat' }
   | { kind: 'duplicate' }
+  /** A push about a request on the Requests board: the native SDK opens the board on it. */
+  | { kind: 'request'; requestId?: string }
   | {
       kind: 'campaign';
       id: string;

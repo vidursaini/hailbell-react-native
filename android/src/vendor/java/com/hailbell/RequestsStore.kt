@@ -198,6 +198,20 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
     /** `identify` named a user before the saved board was read: checked against it once it is. */
     private var ownerPending = false
 
+    /** `identify` named a user, and the saved board was someone else's: it was emptied for them. */
+    var ownerChanged: () -> Unit = {}
+
+    /** Asked [owned] while the saved board was still being read. */
+    private val ownerAsks = ArrayList<(Boolean) -> Unit>()
+
+    /**
+     * Whether the saved board is a signed-in person's, from this run or the app's last one.
+     * Answered at once, or when the saved board has been read. Ask before [reset], which forgets it.
+     */
+    fun owned(answer: (Boolean) -> Unit) {
+        if (cacheReady) answer(cache.owner != null) else ownerAsks += answer
+    }
+
     /**
      * Goes up each time the saved board is deleted. A write notes it when it is asked for and does
      * nothing if it has moved by the time the disk thread gets to it, so the last person's board
@@ -283,6 +297,8 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
 
     private fun cacheRead(saved: RequestsCache, epoch: Int) {
         cacheReady = true
+        // What was on the disk answers, even when the board was emptied while it was being read.
+        ownerAsks.toList().also { ownerAsks.clear() }.forEach { it(saved.owner != null) }
         // Emptied while it was being read (a sign-out): what was read is the last person's.
         if (epoch == diskEpoch) {
             // Lists the server already answered for are newer than the saved ones.
@@ -378,7 +394,10 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
 
     private fun settleOwner() {
         val had = cache.owner
-        if (adoptedAnyone || (had != null && had != adoptedMark)) reset()
+        val another = had != null && had != adoptedMark
+        if (adoptedAnyone || another) reset()
+        // A Firebase token names nobody here: the session's answer tells one such user from the next.
+        if (another && !adoptedAnyone) ownerChanged()
         if (cache.owner == adoptedMark) return
         cache = cache.copy(owner = adoptedMark)
         if (cache.lists.isNotEmpty()) save()
@@ -834,6 +853,9 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
     }
 
     // internal
+
+    /** A short line for the screen that is up, such as "This request is no longer available." */
+    fun say(text: String) = notify(text)
 
     private fun notify(text: String, isError: Boolean = true) {
         notice.value = Notice(++notices, text, isError)

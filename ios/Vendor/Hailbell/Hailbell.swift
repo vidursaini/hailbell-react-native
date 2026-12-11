@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -24,6 +25,21 @@ public final class Hailbell: ObservableObject {
     private var placements: [String] = []
     private var retryTask: Task<Void, Never>?
     private var retryDelay: UInt64 = 2
+    /// Taps on pushes about a request, which wait for the session before they open (RequestPush.swift).
+    lazy var requestPush = RequestPushRouter(hailbell: self)
+    /// Follows a request a push opened until the server has answered for it.
+    var goneWatch: AnyCancellable?
+    /// The request that watch is for.
+    var watchedPush: String?
+    /// Where the session for whoever is here now stands: started, failed, or neither yet.
+    private(set) var sessionLive = false
+    private(set) var sessionDown = false
+    /// Goes up when the person using the app changes: a sign-out, another account, deleted data.
+    /// A request push tapped before that is the last person's, and does not open (RequestPush.swift).
+    private(set) var person = 0
+    /// The chat of the Firebase user the last session was for. The SDK never sees a Firebase uid,
+    /// so a different chat is how it learns that another Firebase user signed in.
+    private var firebaseConversation: String?
 
     /// Opens a paywall when the user taps an offer you sent in the chat. Call `purchased` if they buy,
     /// so you can see which offers worked. With Superwall:
@@ -68,7 +84,10 @@ public final class Hailbell: ObservableObject {
         hb.chat.attach(to: hb)
         // The mode saved from the last session, so open() knows its first screen before the network answers.
         hb.requestsConfig = RequestsConfig.saved(appId: appId)
+        let board = hb.requests.generation
         hb.requests.attach(appId: appId)
+        // `identify` came first and named someone other than the saved board's owner.
+        if hb.requests.generation != board { hb.personChanged() }
         hb.requests.api = { [weak hb] in hb?.client }
         hb.requests.reconnect = { [weak hb] in hb?.reconnectNow() }
         if shakeToReport { ShakeDetector.install() }
@@ -79,13 +98,19 @@ public final class Hailbell: ObservableObject {
     /// the app's identity secret) to link the chat to the account across devices. Without it the name and
     /// email are shown to you but the chat stays tied to this install.
     public static func identify(userId: String? = nil, name: String? = nil, email: String? = nil, identityToken: String? = nil) {
+        // Another account than the one in place, without reset() in between.
+        let switched = shared.identity.firebaseIdToken != nil || (shared.identity.userId != nil && shared.identity.userId != userId)
         shared.identity.userId = userId
         shared.identity.name = name
         shared.identity.email = email
         shared.identity.identityToken = identityToken
         shared.identity.firebaseIdToken = nil
+        shared.firebaseConversation = nil
+        shared.sessionStale()
         // A different user than the saved board's, without reset() in between: empty it as reset() does.
+        let board = shared.requests.generation
         shared.requests.adopt(owner: userId)
+        if switched || shared.requests.generation != board { shared.personChanged() }
         Task { await shared.refreshSession() }
     }
 
@@ -95,11 +120,17 @@ public final class Hailbell: ObservableObject {
     /// `{ try await Auth.auth().currentUser?.getIDToken() }`: ID tokens last an hour, so Hailbell asks
     /// for a fresh one each time it starts a session. Call `reset()` on sign-out.
     public static func identify(name: String? = nil, email: String? = nil, firebaseIdToken: @escaping () async throws -> String?) {
+        // An account named by `identify(userId:)` is replaced by a Firebase one: another person.
+        // One Firebase user after another can't be told apart here (the SDK sees only a token
+        // closure); `sessionServed` tells them apart when the session answers.
+        let switched = shared.identity.userId != nil || shared.identity.identityToken != nil
         shared.identity.userId = nil
         shared.identity.identityToken = nil
         shared.identity.name = name
         shared.identity.email = email
         shared.identity.firebaseIdToken = firebaseIdToken
+        shared.sessionStale()
+        if switched { shared.personChanged() }
         Task { await shared.refreshSession() }
     }
 
@@ -111,9 +142,17 @@ public final class Hailbell: ObservableObject {
 
     /// Clears the identity, for example on sign-out. The next session starts as this install's anonymous chat.
     public static func reset() {
+        // An app may call this at every start while nobody is signed in. That changes nobody: a
+        // request push tapped to open the app still opens. It is dropped when someone was signed
+        // in, here or (by the saved board) when the app last ran.
+        let someone = shared.identity.userId != nil || shared.identity.identityToken != nil
+            || shared.identity.firebaseIdToken != nil || shared.requests.hasOwner
         shared.identity = Identity()
+        shared.firebaseConversation = nil
+        shared.sessionStale()
         shared.chat.reset()
         shared.requests.reset()
+        if someone { shared.personChanged() }
         Task { await shared.refreshSession() }
     }
 
@@ -126,8 +165,11 @@ public final class Hailbell: ObservableObject {
         // Forget who they were too. Otherwise the next session signs the same person straight back in
         // and recreates the contact, name and email that were just deleted.
         shared.identity = Identity(metadata: shared.identity.metadata)
+        shared.firebaseConversation = nil
+        shared.sessionStale()
         shared.chat.reset()
         shared.requests.reset()
+        shared.personChanged()
         await shared.refreshSession()
     }
 
@@ -183,7 +225,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.7.0"
+    public nonisolated static let sdkVersion = "1.8.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before
@@ -214,13 +256,20 @@ public final class Hailbell: ObservableObject {
         }
     }
 
-    /// Returns true when the notification came from Hailbell, and opens the chat.
+    /// Call it with a tapped notification's `userInfo`. A chat reply opens the chat, and a push about
+    /// a request on the Requests board opens the board on that request (the same as
+    /// `Hailbell.push.handle`, so calling both for one tap opens it once). Returns true for those
+    /// two, and false for every other notification, which is left to you.
     @discardableResult
     public static func handleNotification(_ userInfo: [AnyHashable: Any]) -> Bool {
-        guard userInfo["hailbell"] != nil else { return false }
-        // A reply is in the chat, whichever screen the dashboard opens first.
-        shared.show(surface: .chat)
-        return true
+        if userInfo["hailbell"] != nil {
+            // A reply is in the chat, whichever screen the dashboard opens first.
+            shared.show(surface: .chat)
+            return true
+        }
+        // A campaign push stays with `Hailbell.push.handle`, as before.
+        guard HailbellNotification(userInfo: userInfo)?.requestId != nil else { return false }
+        return push.handle(userInfo: userInfo)
     }
 
     /// True when the app was signed with a development profile, or runs in the Simulator (which gets
@@ -266,19 +315,26 @@ public final class Hailbell: ObservableObject {
     /// The screen while Requests is up, so a second `open` moves inside it instead of stacking another.
     weak var boardHost: BoardHostingController?
 
-    func show(surface: HailbellSurface?, requestId: String? = nil) {
+    /// False when there was no screen to present from, so nothing is up. `fromPush` is a tapped
+    /// push, which can come back a moment later: it also answers false, without presenting, when
+    /// the screen on top is on its way in or out, and when UIKit did not take the presentation.
+    /// `scene` is the window (a `UIScene`) to present in, when the push said which.
+    @discardableResult
+    func show(surface: HailbellSurface?, requestId: String? = nil, fromPush: Bool = false, in scene: AnyObject? = nil) -> Bool {
         let launch = RequestsLaunch.resolve(config: requestsConfig, surface: surface, requestId: requestId)
         if let host = boardHost, !host.dismissed {
             // Already up: it keeps the plan it opened with, and only moves to what was asked for.
             host.navigator.go(to: launch, from: host.launch)
             chat.catchUp()
-            return
+            return true
         }
         if launch.root == .chat, chat.isOnScreen {
             chat.catchUp()
-            return
+            return true
         }
-        guard let top = topViewController() else { return }
+        guard let top = scene.flatMap(topViewControllerIn) ?? topViewController() else { return false }
+        // UIKit refuses, or soon takes down, a screen presented from one that is leaving or arriving.
+        if fromPush, top.isBeingDismissed || top.isBeingPresented { return false }
         let fullScreen = launch.fullScreen(Self.presentation)
         let host: UIViewController
         if launch.board {
@@ -297,7 +353,19 @@ public final class Hailbell: ObservableObject {
             sheet.detents = [.large()]
         }
         present(host, top)
+        if fromPush, !wasPresented(host) {
+            if boardHost === host { boardHost = nil }
+            return false
+        }
+        return true
     }
+
+    /// Whether UIKit took a presentation: it sets this at once when it does. Tests swap it, since
+    /// their `present` puts nothing up.
+    var wasPresented: (UIViewController) -> Bool = { $0.presentingViewController != nil }
+
+    /// Where the sheet goes in one window (iPad). Nil when that window has gone.
+    var topViewControllerIn: (AnyObject) -> UIViewController? = { ($0 as? UIScene).flatMap(UIApplication.shared.topViewController(in:)) }
 
     /// Shows the chat sheet. Tests swap it to count presentations without a window.
     var present: (UIViewController, UIViewController) -> Void = { sheet, top in top.present(sheet, animated: true) }
@@ -357,6 +425,28 @@ public final class Hailbell: ObservableObject {
 
     private var sessionGeneration = 0
 
+    /// Another person is using the app from here on: a request push tapped before this was the
+    /// last person's, and the request a push opened is no longer followed.
+    private func personChanged() {
+        person += 1
+        requestPush.reset()
+        stopGoneWatch()
+    }
+
+    /// A session started, for this chat. With Firebase sign-in a different chat than the last
+    /// session's means another Firebase user signed in without `reset()` in between.
+    func sessionServed(conversationId: String) {
+        guard identity.firebaseIdToken != nil else { return }
+        if let had = firebaseConversation, had != conversationId { personChanged() }
+        firebaseConversation = conversationId
+    }
+
+    /// The identity changed, or a session is being asked for: the one in hand is not to be trusted.
+    private func sessionStale() {
+        sessionLive = false
+        sessionDown = false
+    }
+
     func setUnread(_ count: Int) {
         unreadCount = count
     }
@@ -368,6 +458,8 @@ public final class Hailbell: ObservableObject {
         // person's messages to the install's anonymous chat.
         sessionGeneration += 1
         let generation = sessionGeneration
+        sessionStale()
+        requestPush.sessionAsked()
         do {
             let session = try await client.startSession(identity: identity)
             guard generation == sessionGeneration else { return }
@@ -377,6 +469,10 @@ public final class Hailbell: ObservableObject {
             applyRequests(session.requests, appId: client.appId)
             chat.sessionStarted(session)
             requests.sessionStarted()
+            sessionServed(conversationId: session.conversationId)
+            sessionLive = true
+            // A request push tapped before this session: the board opens on it now.
+            requestPush.flush()
             if let push = pushToken {
                 try? await client.registerPush(token: push.token, sandbox: push.sandbox)
                 await HailbellPush.shared.subscribe(token: push.token, sandbox: push.sandbox)
@@ -387,6 +483,9 @@ public final class Hailbell: ObservableObject {
             guard generation == sessionGeneration else { return }
             chat.failed(error)
             requests.sessionFailed()
+            sessionDown = true
+            // Offline: a tapped request push still opens, on what the phone has saved.
+            requestPush.flush()
             scheduleRetry(after: error)
         }
     }
@@ -441,6 +540,14 @@ public struct HailbellChatView: View {
 extension UIApplication {
     var topViewController: UIViewController? {
         var top = keyWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
+
+    /// The screen on top in one window scene. Nil when the scene is gone or has no window.
+    func topViewController(in scene: UIScene) -> UIViewController? {
+        guard let scene = scene as? UIWindowScene, scene.activationState != .unattached else { return nil }
+        var top = (scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)?.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top
     }

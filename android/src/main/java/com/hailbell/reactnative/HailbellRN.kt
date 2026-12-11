@@ -14,6 +14,7 @@ import com.hailbell.ChatActivity
 import com.hailbell.Hailbell
 import com.hailbell.HailbellPush
 import com.hailbell.HailbellSurface
+import com.hailbell.PushTaps
 import com.hailbell.RequestsActivity
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
@@ -38,6 +39,10 @@ internal object HailbellRN {
     // Before configure: the SDK reads it when it creates its channels.
     meta.getString("com.hailbell.OFFERS_CHANNEL")?.takeIf { it.isNotEmpty() }?.let { HailbellPush.offersChannel = it }
     val appId = meta.getString("com.hailbell.APP_ID")?.takeIf { it.isNotEmpty() } ?: return
+    // JS has not run in this process, so nobody is signed in yet: a tapped push about a request
+    // waits for JS before it opens, a few seconds at most. The module tells PushTaps.appCode when
+    // JS configures and identifies; a start with no screen (a background task) does not count.
+    PushTaps.appCode.processStarted()
     configure(application, appId, meta.getString("com.hailbell.BASE_URL"))
   }
 
@@ -89,6 +94,7 @@ internal object HailbellRN {
     lifecycleRegistered = true
     application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+        PushTaps.appCode.screenCreated()
         if (activity is ChatActivity) chat = WeakReference(activity)
         if (activity is RequestsActivity) board = WeakReference(activity)
       }

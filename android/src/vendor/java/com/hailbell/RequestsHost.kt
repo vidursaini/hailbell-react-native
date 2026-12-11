@@ -32,6 +32,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /** A screen inside the Requests screen. */
 internal sealed class RequestsRoute {
@@ -92,7 +96,31 @@ internal sealed class RequestsRoute {
             }
         }
 
+        /**
+         * A request opened from a push turned out to be gone (deleted, or merged away and hidden):
+         * the screens without it, which leaves the board's list on top. Null when it is not on
+         * screen any more, so nothing moves.
+         */
+        fun withoutGone(stack: List<RequestsRoute>, id: String): List<RequestsRoute>? {
+            if (stack.lastOrNull() != Detail(id)) return null
+            return stack.dropLast(1).ifEmpty { listOf(Board) }
+        }
+
         private fun board(root: RequestsRoute): List<RequestsRoute> = if (root == Board) listOf(Board) else listOf(root, Board)
+    }
+}
+
+/**
+ * Follows the load of a request that a tapped push opened, to see whether it is gone. What the
+ * store already holds may be an older answer, so only a state seen after a load began counts.
+ */
+internal class PushedRequest {
+    private var asked = false
+
+    /** True once the load this open started has ended; [state] is then its answer. */
+    fun ended(state: RequestsStore.DetailState): Boolean {
+        if (state.loading || !state.loaded) asked = true
+        return asked && state.loaded && !state.loading
     }
 }
 
@@ -293,6 +321,9 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
     private var launch: RequestsLaunch? = null
     private var navigator: RequestsNavigator? = null
 
+    /** The request a tapped push opened, until it has loaded: if it is gone, the list shows instead. */
+    private var pushed by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         val transparent = android.graphics.Color.TRANSPARENT
         when (Hailbell.darkMode) {
@@ -310,9 +341,13 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
             return
         }
         val plan = savedInstanceState?.let(::restoredLaunch) ?: wanted(intent)
-        // Requests was turned off between the call and this screen: the chat, as a chat-only app has it.
+        // Requests was turned off between the call and this screen.
         if (!plan.board) {
-            startActivity(android.content.Intent(this, ChatActivity::class.java))
+            when (whenBoardOff(fromPush = intent.getBooleanExtra(FROM_PUSH, false))) {
+                BoardOff.CHAT -> startActivity(android.content.Intent(this, ChatActivity::class.java))
+                // The app, when this screen is all there is of it; otherwise what was under it.
+                BoardOff.LEAVE -> if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { runCatching { startActivity(it) } }
+            }
             finish()
             return
         }
@@ -321,7 +356,33 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
         val nav = RequestsNavigator(saved ?: RequestsRoute.start(plan), composing = savedInstanceState?.getBoolean(COMPOSING) ?: false)
         launch = plan
         navigator = nav
-        setContent { RequestsHost(plan, nav, onClose = ::finish, fullScreen = true) }
+        if (savedInstanceState == null) pushed = pushedRequest(intent)
+        setContent {
+            // Under the host's own back handling, which steps through its screens first.
+            BackHandler(onBack = ::close)
+            RequestsHost(plan, nav, onClose = ::close, fullScreen = true)
+            val id = pushed
+            LaunchedEffect(id) {
+                if (id == null) return@LaunchedEffect
+                val store = Hailbell.requests
+                val load = PushedRequest()
+                val state = store.details.map { store.detail(id) }.first(load::ended)
+                pushed = null
+                if (!state.gone) return@LaunchedEffect
+                val without = RequestsRoute.withoutGone(nav.stack, id) ?: return@LaunchedEffect
+                nav.show(without)
+                store.say(L10n.text("requestGone"))
+            }
+        }
+    }
+
+    /**
+     * Opened from a notification with the app closed, this screen is the only one: leaving it lands
+     * in the app, not on the home screen, as the chat does.
+     */
+    private fun close() {
+        if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { runCatching { startActivity(it) } }
+        finish()
     }
 
     /** `open` again with this screen already up: keep the plan, and move to what was asked for. */
@@ -330,7 +391,13 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
         setIntent(intent)
         val current = launch ?: return
         val next = wanted(intent)
-        if (next.board) navigator?.show(RequestsRoute.move(next, current))
+        if (!next.board) return
+        val nav = navigator ?: return
+        val id = pushedRequest(intent)
+        // A push about the request that is already on screen: nothing moves, so load it again here.
+        if (id != null && nav.stack.lastOrNull() == RequestsRoute.Detail(id)) Hailbell.scope.launch { Hailbell.requests.loadDetail(id) }
+        nav.show(RequestsRoute.move(next, current))
+        pushed = id
     }
 
     override fun onSaveInstanceState(outState: android.os.Bundle) {
@@ -364,9 +431,22 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
         return RequestsLaunch.resolve(Hailbell.requestsConfig.value, surface, intent.getStringExtra(REQUEST))
     }
 
+    private fun pushedRequest(intent: android.content.Intent): String? =
+        intent.getStringExtra(REQUEST)?.takeIf { intent.getBooleanExtra(FROM_PUSH, false) }
+
+    /** What this screen does when it finds the app's board off. */
+    internal enum class BoardOff { CHAT, LEAVE }
+
     internal companion object {
+        /**
+         * `open` from the app shows the chat instead, as a chat-only app has it. A tapped push
+         * about a request never opens the chat: the screen just leaves.
+         */
+        fun whenBoardOff(fromPush: Boolean): BoardOff = if (fromPush) BoardOff.LEAVE else BoardOff.CHAT
+
         private const val SURFACE = "com.hailbell.surface"
         private const val REQUEST = "com.hailbell.request"
+        private const val FROM_PUSH = "com.hailbell.fromPush"
         private const val ROOT_BOARD = "rootBoard"
         private const val REQUESTS_BUTTON = "requestsButton"
         private const val CHAT_BUTTON = "chatButton"
@@ -374,8 +454,10 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
         private const val STACK = "stack"
         private const val COMPOSING = "composing"
 
-        fun intent(context: android.content.Context, surface: HailbellSurface?, requestId: String?): android.content.Intent =
+        /** [fromPush]: a tapped notification asked for [requestId], so a request that is gone gives way to the list. */
+        fun intent(context: android.content.Context, surface: HailbellSurface?, requestId: String?, fromPush: Boolean = false): android.content.Intent =
             android.content.Intent(context, RequestsActivity::class.java).apply {
+                if (fromPush) putExtra(FROM_PUSH, true)
                 when (surface) {
                     HailbellSurface.REQUESTS -> putExtra(SURFACE, "requests")
                     HailbellSurface.CHAT -> putExtra(SURFACE, "chat")

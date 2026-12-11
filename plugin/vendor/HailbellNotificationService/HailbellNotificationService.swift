@@ -80,7 +80,7 @@ open class HailbellNotificationService: UNNotificationServiceExtension {
 
     /// Big sends ask only some devices to confirm (rate r); each confirmation then counts for 1/r.
     private func sendReceipt(_ hb: [String: Any]) async {
-        guard let id = hb["n"] as? String, let sub = hb["s"] as? String else { return }
+        guard let id = hb["n"] as? String, let sub = hb["s"] as? String, Self.wantsReceipt(hb) else { return }
         let rate = hb["r"] as? Double
         if let rate, Double.random(in: 0..<1) >= rate { return }
         var body: [String: Any] = ["n": id, "s": sub, "w": rate.map { Int(($0 > 0 ? 1 / $0 : 1).rounded()) } ?? 1]
@@ -91,6 +91,12 @@ open class HailbellNotificationService: UNNotificationServiceExtension {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         _ = try? await URLSession.shared.data(for: req)
+    }
+
+    /// A push about a request on the Requests board (it carries the request's id) is not counted by
+    /// the server, so no receipt is sent for it.
+    static func wantsReceipt(_ hb: [String: Any]) -> Bool {
+        hb["request"] as? String == nil
     }
 
     private func increaseBadge(by amount: Int, content: UNMutableNotificationContent) {

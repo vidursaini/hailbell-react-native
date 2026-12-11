@@ -5,7 +5,7 @@ import UserNotifications
 
 // The vendored Swift SDK (Vendor/Hailbell) compiles into this same pod, so `Hailbell`, `HailbellPush`
 // and `HailbellNotification` are used directly, without an import. Only their public API is used here,
-// except `BoardHostingController` in `close()`.
+// except `BoardHostingController` in `close()` and the request push router in `routeTap`.
 
 /// Everything the React Native module does on the main actor. The Swift SDK is `@MainActor`; React
 /// Native calls arrive on its own threads, so every call is queued on the main queue, in order.
@@ -183,8 +183,9 @@ enum HailbellRN {
   /// library, and must count and open once.
   @MainActor private static var recentTaps: [(key: String, at: Date)] = []
 
-  /// A tapped push, from the notification delegate or from JS. A chat reply opens the chat. A campaign
-  /// push is counted as opened, then handed to JS's `onOpen`, or its link opens.
+  /// A tapped push, from the notification delegate or from JS. A chat reply opens the chat. A push
+  /// about a request on the Requests board opens the board on that request. A campaign push is
+  /// counted as opened, then handed to JS's `onOpen`, or its link opens.
   ///
   /// From JS, the campaign comes back as the result and JS routes it. From the delegate it goes to JS
   /// as an `onPushOpen` event when JS has an `onOpen` handler; otherwise its link opens here, after up
@@ -203,6 +204,27 @@ enum HailbellRN {
     if recentTaps.contains(where: { $0.key == key }) { return ["kind": "duplicate"] }
     recentTaps.append((key, Date()))
 
+    if let requestId = HailbellNotification(userInfo: userInfo)?.requestId {
+      // A push about a request on the Requests board: the native SDK opens the board on it, once the
+      // session has started. Only when the app's board is off does it go on as a campaign tap.
+      // Then JS hears of it as the `onPushOpen` event, whichever way the tap came in: its answer
+      // to `handleTap` was "request", long before the session said the board is off.
+      Hailbell.shared.requestPush.tapped(requestId: requestId, notificationId: id) {
+        // Straight to JS, not through `Hailbell.push.handle`: that would bring the same push back
+        // to the router, which takes it for the same tap and ignores it. Nothing is counted for a
+        // request push, so no open is reported either.
+        guard let note = Hailbell.push.tappedNote(userInfo, actionIdentifier: actionId) else { return }
+        handToJS(note, key: key, fromJS: false)
+      }
+      return ["kind": "request", "requestId": requestId]
+    }
+    return routeCampaign(userInfo, actionId: actionId, key: key, fromJS: fromJS)
+  }
+
+  /// A campaign tap: counted as opened, then handed to JS's `onOpen`, or its link opens.
+  @MainActor
+  @discardableResult
+  private static func routeCampaign(_ userInfo: [AnyHashable: Any], actionId: String?, key: String, fromJS: Bool) -> [String: Any]? {
     var tapped: HailbellNotification?
     let previous = Hailbell.push.onOpen
     Hailbell.push.onOpen = { note in
@@ -212,6 +234,13 @@ enum HailbellRN {
     defer { Hailbell.push.onOpen = previous }
     // Counts the open, then calls onOpen above with the link of the tapped button.
     guard Hailbell.push.handle(userInfo: userInfo, actionIdentifier: actionId), let note = tapped else { return nil }
+    return handToJS(note, key: key, fromJS: fromJS)
+  }
+
+  /// Hands a tapped push to JS's `onOpen`, or opens its link when JS has no handler.
+  @MainActor
+  @discardableResult
+  private static func handToJS(_ note: HailbellNotification, key: String, fromJS: Bool) -> [String: Any] {
     let payload = serialize(note)
     if fromJS { return payload }
 

@@ -135,7 +135,7 @@ final class RequestsStore: ObservableObject {
     private var listLoads: [RequestsListKey: Int] = [:]
     /// Goes up each time the board is emptied for another person. Every call notes it before it
     /// waits for the server and drops the answer if it has moved: that answer was the last person's.
-    private var generation = 0
+    private(set) var generation = 0
     /// Emptied, and the session for whoever is here now has not started: nothing is asked of the
     /// server (the token is still the last person's) until `sessionStarted()`.
     private var held = false
@@ -179,6 +179,9 @@ final class RequestsStore: ObservableObject {
         merged = [:]
         notice = nil
     }
+
+    /// Whether the saved board belongs to a signed-in person, in this run or the app's last one.
+    var hasOwner: Bool { cache.owner != nil }
 
     /// `identify` named the app's user (nil: nobody). A saved board that belongs to someone else is
     /// emptied as `reset()` does, for an app that switches accounts without calling it. An install

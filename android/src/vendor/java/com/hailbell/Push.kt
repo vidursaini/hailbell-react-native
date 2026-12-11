@@ -28,7 +28,8 @@ import java.util.TimeZone
  *         }
  *     }
  *
- * A tap on a reply opens the chat straight away, even from a closed app.
+ * A tap on a reply opens the chat straight away, even from a closed app. A tap on a push about a
+ * request (a reply or a new status on the Requests board) opens the board on that request.
  */
 object HailbellPush {
     internal const val CHANNEL = "hailbell_replies"
@@ -90,6 +91,44 @@ object HailbellPush {
         return true
     }
 
+    /**
+     * For an app that shows Hailbell's pushes with its own code instead of [handleMessage], or whose
+     * notification library hands it the taps: call it with the tapped push's data. A push about a
+     * request opens the board on that request (the board's list when the request is gone; with the
+     * app's board off, the push's link if it has one, else the app, and never the chat), a
+     * campaign opens its link, a reply opens the chat. Notifications that [handleMessage] showed
+     * need no call, and a tap reported both ways within two seconds counts once.
+     *
+     * Returns false for pushes that are not Hailbell's, and for data whose `hb` can't be read
+     * (not JSON, or without the notification's id) when it is not a chat reply either.
+     *
+     * Call it from the activity the tapped notification opened, or while your app is in front.
+     * Android does not let an app in the background start a screen (Android 10 and later, stricter
+     * from 12): called from a service or a receiver there, the start is refused without an error
+     * and nothing opens.
+     */
+    @JvmStatic
+    fun handleTap(context: Context, data: Map<String, String>): Boolean = when (val push = TappedPush.of(data)) {
+        is TappedPush.Push -> {
+            PushTaps.tapped(context, push.hb)
+            true
+        }
+        TappedPush.Reply -> {
+            runCatching { context.startActivity(chatTapIntent(context)) }
+            true
+        }
+        TappedPush.NotOurs -> false
+    }
+
+    /**
+     * For Hailbell's Flutter and React Native packages. True while the app's own code (Dart, JS) has
+     * not run in this process: a tapped push about a request then waits, a few seconds at most, so it
+     * opens for the person the app signs in.
+     */
+    internal fun holdTaps(held: Boolean) {
+        Hailbell.scope.launch { if (held) PushTaps.requests.hold() else PushTaps.requests.release() }
+    }
+
     /** Whether the user has allowed notifications. */
     @JvmStatic
     fun canNotify(context: Context): Boolean {
@@ -138,10 +177,14 @@ object HailbellPush {
     /**
      * The status bar icon: the one the app sets for FCM in its manifest
      * (`com.google.firebase.messaging.default_notification_icon`), so pushes shown by Android and by
-     * Hailbell match. Without it, the app icon, which Android draws as a grey square.
+     * Hailbell match. Without it, the app icon, which Android draws as a grey square. An app with no
+     * icon at all gets a system one: Android refuses a notification without an icon, and that would
+     * crash the app's messaging service.
      */
     internal fun smallIcon(context: Context): Int =
-        context.manifestInt("com.google.firebase.messaging.default_notification_icon") ?: context.applicationInfo.icon
+        context.manifestInt("com.google.firebase.messaging.default_notification_icon")
+            ?: context.applicationInfo.icon.takeIf { it != 0 }
+            ?: android.R.drawable.stat_notify_chat
 
     /** The FCM default notification colour from the manifest, if the app sets one. */
     internal fun accentColor(context: Context): Int? =
@@ -150,9 +193,18 @@ object HailbellPush {
     /** The chat is on screen: replies waiting in the notification shade are read. */
     internal fun clearReplies(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        // Notification channels start at Android 8; below that the tag alone marks a reply.
-        manager.activeNotifications.filter { (Build.VERSION.SDK_INT >= 26 && it.notification.channelId == CHANNEL) || it.tag?.startsWith("hailbell-") == true }
+        manager.activeNotifications.filter { isReply(it.tag, if (Build.VERSION.SDK_INT >= 26) it.notification.channelId else null) }
             .forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    /**
+     * Whether a notification in the shade is a chat reply. Notification channels start at Android 8;
+     * below that the tag alone marks a reply. Pushes about a request share the replies channel and
+     * are not replies: opening the chat leaves them in the shade.
+     */
+    internal fun isReply(tag: String?, channel: String?): Boolean {
+        if (tag?.startsWith(Campaigns.TAG) == true) return false
+        return channel == CHANNEL || tag?.startsWith("hailbell-") == true
     }
 
     /**

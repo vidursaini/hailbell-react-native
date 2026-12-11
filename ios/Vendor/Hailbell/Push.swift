@@ -90,7 +90,8 @@ public final class HailbellPush {
     @discardableResult
     public func handle(_ response: UNNotificationResponse) -> Bool {
         let action = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? nil : response.actionIdentifier
-        return handle(userInfo: response.notification.request.content.userInfo, actionIdentifier: action)
+        // On iPad the tap names the window it was made in; a request opens there.
+        return handle(userInfo: response.notification.request.content.userInfo, actionIdentifier: action, scene: response.targetScene)
     }
 
     /// Handles a tap from its payload, for apps whose push library passes on the notification's
@@ -99,15 +100,43 @@ public final class HailbellPush {
     /// notifications that are not Hailbell pushes.
     @discardableResult
     public func handle(userInfo: [AnyHashable: Any], actionIdentifier: String? = nil) -> Bool {
-        guard let note = HailbellNotification(userInfo: userInfo) else { return false }
+        handle(userInfo: userInfo, actionIdentifier: actionIdentifier, scene: nil)
+    }
+
+    /// The tapped push as the app's `onOpen` gets it: with the tapped button, and that button's link.
+    func tappedNote(_ userInfo: [AnyHashable: Any], actionIdentifier: String?) -> HailbellNotification? {
+        guard let note = HailbellNotification(userInfo: userInfo) else { return nil }
         var link = note.url
         if let actionIdentifier, let button = note.buttons.first(where: { $0.id == actionIdentifier }) { link = button.url ?? link }
-        let tapped = HailbellNotification(copying: note, actionId: actionIdentifier, url: link)
+        return HailbellNotification(copying: note, actionId: actionIdentifier, url: link)
+    }
+
+    /// `scene` is the window the notification was tapped in (a `UIScene`), when iOS said which.
+    func handle(userInfo: [AnyHashable: Any], actionIdentifier: String?, scene: AnyObject?) -> Bool {
+        guard let note = tappedNote(userInfo, actionIdentifier: actionIdentifier) else { return false }
+        let tapped = note
+        if let requestId = note.requestId {
+            // A push about a request on the Requests board: the board opens on it (RequestPush.swift).
+            // The server counts nothing for these, so no open is reported. With the board off it
+            // is treated like any other Hailbell push.
+            // That hand-over is `deliver`, never `handle` again: the router would take the same push
+            // for the same tap and ignore it.
+            Hailbell.shared.requestPush.tapped(requestId: requestId, notificationId: note.id, scene: scene) { [weak self] in self?.deliver(tapped) }
+            return true
+        }
         Task { try? await Hailbell.shared.client?.post("/v1/push/opened", body: note.ping, authorized: false) }
-        if onOpen?(tapped) == true { return true }
-        if let link { UIApplication.shared.open(link) }
+        deliver(tapped)
         return true
     }
+
+    /// Hands a tapped push to the app's `onOpen`, and opens its link when the app didn't.
+    func deliver(_ tapped: HailbellNotification) {
+        if onOpen?(tapped) == true { return }
+        if let link = tapped.url { openLink(link) }
+    }
+
+    /// Opens a push's link. Tests swap it.
+    var openLink: (URL) -> Void = { UIApplication.shared.open($0) }
 
     // MARK: internal
 
@@ -150,12 +179,17 @@ public struct HailbellNotification {
     public let data: [String: Any]
     /// The button tapped, if any.
     public let actionId: String?
+    /// The request this push is about, when it came from the Requests board ("req_..."): the team
+    /// answered it, its status changed, someone replied, or a request the user voted for was
+    /// completed. Hailbell opens the board on it when the push is tapped. Nil for every other push.
+    public let requestId: String?
     let subscriptionId: String?
     let version: String?
 
     init?(userInfo: [AnyHashable: Any]) {
-        guard let hb = userInfo["hb"] as? [String: Any], let id = hb["n"] as? String else { return nil }
+        guard let hb = Self.marker(userInfo["hb"]), let id = hb["n"] as? String else { return nil }
         self.id = id
+        requestId = (hb["request"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         url = (hb["u"] as? String).flatMap(URL.init(string:))
         imageURL = (hb["i"] as? String).flatMap(URL.init(string:))
         buttons = (hb["b"] as? [[String: Any]] ?? []).compactMap { b in
@@ -171,6 +205,15 @@ public struct HailbellNotification {
     init(copying n: HailbellNotification, actionId: String?, url: URL?) {
         id = n.id; self.url = url; imageURL = n.imageURL; buttons = n.buttons; data = n.data
         subscriptionId = n.subscriptionId; version = n.version; self.actionId = actionId
+        requestId = n.requestId
+    }
+
+    /// The push's `hb` object. APNs delivers a dictionary; a push library that flattens the payload
+    /// to strings (Flutter) passes the same object as JSON text.
+    static func marker(_ raw: Any?) -> [String: Any]? {
+        if let hb = raw as? [String: Any] { return hb }
+        guard let text = raw as? String, let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     var ping: [String: Any] {
