@@ -1106,6 +1106,10 @@ internal object L10n {
     /** The Requests board (Requests*.kt). Same keys in every language, translated as in the iOS SDK. */
     internal val requestsTable: Map<String, Map<String, String>> = mapOf(
         "en" to mapOf(
+            "moderationTitle" to "Allow AI moderation?",
+            "moderationMessage" to "May we share only the text of this post, including any personal details you typed, with {provider} for AI moderation?",
+            "moderationShare" to "Share text",
+            "moderationManual" to "Manual review",
             "requests" to "Requests",
             "searchRequests" to "Search requests",
             "searchLabel" to "Search {label}",
@@ -1170,6 +1174,10 @@ internal object L10n {
             "didntWork" to "That didn’t work. Check it and try again.",
         ),
         "es" to mapOf(
+            "moderationTitle" to "¿Permitir la moderación con IA?",
+            "moderationMessage" to "¿Podemos compartir con {provider} solo el texto de esta publicación, incluidos los datos personales que hayas escrito, para moderarla con IA?",
+            "moderationShare" to "Compartir texto",
+            "moderationManual" to "Revisión manual",
             "requests" to "Sugerencias",
             "searchRequests" to "Buscar sugerencias",
             "searchLabel" to "Buscar en {label}",
@@ -1234,6 +1242,10 @@ internal object L10n {
             "didntWork" to "No funcionó. Revísalo e inténtalo de nuevo.",
         ),
         "fr" to mapOf(
+            "moderationTitle" to "Autoriser la modération par IA ?",
+            "moderationMessage" to "Pouvons-nous transmettre à {provider} uniquement le texte de cette publication, y compris les données personnelles que vous avez saisies, pour une modération par IA ?",
+            "moderationShare" to "Partager le texte",
+            "moderationManual" to "Vérification manuelle",
             "requests" to "Suggestions",
             "searchRequests" to "Rechercher des suggestions",
             "searchLabel" to "Rechercher dans {label}",
@@ -1298,6 +1310,10 @@ internal object L10n {
             "didntWork" to "Cela n’a pas fonctionné. Vérifiez et réessayez.",
         ),
         "de" to mapOf(
+            "moderationTitle" to "KI-Moderation erlauben?",
+            "moderationMessage" to "Dürfen wir nur den Text dieses Beitrags einschließlich aller eingegebenen persönlichen Daten zur KI-Moderation an {provider} senden?",
+            "moderationShare" to "Text teilen",
+            "moderationManual" to "Manuelle Prüfung",
             "requests" to "Wünsche",
             "searchRequests" to "Wünsche durchsuchen",
             "searchLabel" to "{label} durchsuchen",
@@ -1362,6 +1378,10 @@ internal object L10n {
             "didntWork" to "Das hat nicht geklappt. Prüf es und versuch es noch einmal.",
         ),
         "it" to mapOf(
+            "moderationTitle" to "Consentire la moderazione con IA?",
+            "moderationMessage" to "Possiamo condividere con {provider} solo il testo di questo post, inclusi gli eventuali dati personali che hai scritto, per la moderazione con IA?",
+            "moderationShare" to "Condividi testo",
+            "moderationManual" to "Revisione manuale",
             "requests" to "Richieste",
             "searchRequests" to "Cerca richieste",
             "searchLabel" to "Cerca in {label}",
@@ -1426,6 +1446,10 @@ internal object L10n {
             "didntWork" to "Non ha funzionato. Controlla e riprova.",
         ),
         "pt" to mapOf(
+            "moderationTitle" to "Permitir moderação por IA?",
+            "moderationMessage" to "Podemos compartilhar com {provider} apenas o texto desta publicação, incluindo os dados pessoais que você digitou, para moderação por IA?",
+            "moderationShare" to "Compartilhar texto",
+            "moderationManual" to "Revisão manual",
             "requests" to "Sugestões",
             "searchRequests" to "Buscar sugestões",
             "searchLabel" to "Buscar em {label}",
@@ -1490,6 +1514,10 @@ internal object L10n {
             "didntWork" to "Não deu certo. Confira e tente de novo.",
         ),
         "nl" to mapOf(
+            "moderationTitle" to "AI-moderatie toestaan?",
+            "moderationMessage" to "Mogen we alleen de tekst van dit bericht, inclusief eventuele persoonlijke gegevens die je hebt ingevuld, met {provider} delen voor AI-moderatie?",
+            "moderationShare" to "Tekst delen",
+            "moderationManual" to "Handmatige controle",
             "requests" to "Verzoeken",
             "searchRequests" to "Zoek verzoeken",
             "searchLabel" to "Zoek in {label}",
@@ -1554,6 +1582,10 @@ internal object L10n {
             "didntWork" to "Dat is niet gelukt. Controleer het en probeer het opnieuw.",
         ),
         "ja" to mapOf(
+            "moderationTitle" to "AI による審査を許可しますか？",
+            "moderationMessage" to "AI による審査のため、入力した個人情報を含むこの投稿のテキストのみを {provider} と共有してもよろしいですか？",
+            "moderationShare" to "テキストを共有",
+            "moderationManual" to "人による審査",
             "requests" to "リクエスト",
             "searchRequests" to "リクエストを検索",
             "searchLabel" to "{label}を検索",
@@ -1618,6 +1650,10 @@ internal object L10n {
             "didntWork" to "うまくいきませんでした。内容を確認して、もう一度お試しください。",
         ),
         "ko" to mapOf(
+            "moderationTitle" to "AI 검토를 허용할까요?",
+            "moderationMessage" to "AI 검토를 위해 입력하신 개인정보를 포함한 이 게시물의 텍스트만 {provider}에 공유해도 될까요?",
+            "moderationShare" to "텍스트 공유",
+            "moderationManual" to "담당자 검토",
             "requests" to "요청",
             "searchRequests" to "요청 검색",
             "searchLabel" to "{label} 검색",
@@ -1682,6 +1718,10 @@ internal object L10n {
             "didntWork" to "처리하지 못했습니다. 내용을 확인하고 다시 시도하세요.",
         ),
         "zh" to mapOf(
+            "moderationTitle" to "允许 AI 审核吗？",
+            "moderationMessage" to "是否允许仅将此帖的文字（包括您输入的任何个人信息）分享给 {provider}，用于 AI 审核？",
+            "moderationShare" to "分享文字",
+            "moderationManual" to "人工审核",
             "requests" to "功能建议",
             "searchRequests" to "搜索建议",
             "searchLabel" to "搜索{label}",
@@ -1746,6 +1786,10 @@ internal object L10n {
             "didntWork" to "操作未成功，请检查后重试。",
         ),
         "hi" to mapOf(
+            "moderationTitle" to "एआई से समीक्षा की अनुमति दें?",
+            "moderationMessage" to "क्या हम एआई से समीक्षा के लिए {provider} के साथ सिर्फ़ इस पोस्ट का टेक्स्ट साझा कर सकते हैं, जिसमें आपकी लिखी हुई निजी जानकारी भी शामिल है?",
+            "moderationShare" to "टेक्स्ट साझा करें",
+            "moderationManual" to "टीम से समीक्षा कराएँ",
             "requests" to "अनुरोध",
             "searchRequests" to "अनुरोध खोजें",
             "searchLabel" to "{label} में खोजें",
@@ -1810,6 +1854,10 @@ internal object L10n {
             "didntWork" to "यह नहीं हो सका। जाँचकर फिर कोशिश करें।",
         ),
         "tr" to mapOf(
+            "moderationTitle" to "Yapay zekâ ile denetime izin verilsin mi?",
+            "moderationMessage" to "Yapay zekâ ile denetim için yalnızca bu gönderinin metnini, yazdığınız kişisel bilgiler dahil, {provider} ile paylaşabilir miyiz?",
+            "moderationShare" to "Metni paylaş",
+            "moderationManual" to "Manuel inceleme",
             "requests" to "İstekler",
             "searchRequests" to "İsteklerde ara",
             "searchLabel" to "{label} içinde ara",
@@ -1874,6 +1922,10 @@ internal object L10n {
             "didntWork" to "İşlem başarısız oldu. Kontrol edip tekrar deneyin.",
         ),
         "ru" to mapOf(
+            "moderationTitle" to "Разрешить проверку с помощью ИИ?",
+            "moderationMessage" to "Можно ли передать сервису {provider} для проверки с помощью ИИ только текст этой публикации, включая указанные вами личные данные?",
+            "moderationShare" to "Передать текст",
+            "moderationManual" to "Ручная проверка",
             "requests" to "Пожелания",
             "searchRequests" to "Поиск пожеланий",
             "searchLabel" to "Поиск: {label}",
@@ -1938,6 +1990,10 @@ internal object L10n {
             "didntWork" to "Не получилось. Проверьте и попробуйте ещё раз.",
         ),
         "id" to mapOf(
+            "moderationTitle" to "Izinkan moderasi AI?",
+            "moderationMessage" to "Bolehkah kami membagikan hanya teks postingan ini, termasuk data pribadi yang Anda tulis, kepada {provider} untuk moderasi AI?",
+            "moderationShare" to "Bagikan teks",
+            "moderationManual" to "Tinjauan manual",
             "requests" to "Permintaan",
             "searchRequests" to "Cari permintaan",
             "searchLabel" to "Cari di {label}",

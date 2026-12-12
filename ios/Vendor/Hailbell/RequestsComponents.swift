@@ -341,3 +341,43 @@ struct RequestRowSkeleton: View {
         .accessibilityHidden(true)
     }
 }
+
+/// One prompt per composer. No choice survives the submission that asked for it.
+@MainActor
+final class ModerationPrompt: ObservableObject {
+    @Published var presented = false
+    private(set) var provider = ""
+    private var pending: CheckedContinuation<RequestsStore.Review, Never>?
+
+    func ask(_ offer: RequestsConfig.Moderation) async -> RequestsStore.Review {
+        guard !Task.isCancelled, pending == nil else { return .cancel }
+        return await withCheckedContinuation { answer in
+            pending = answer
+            provider = offer.provider
+            presented = true
+        }
+    }
+
+    func finish(_ choice: RequestsStore.Review) {
+        let answer = pending
+        pending = nil
+        presented = false
+        answer?.resume(returning: choice)
+    }
+}
+
+extension View {
+    @MainActor
+    func moderationAlert(_ prompt: ModerationPrompt) -> some View {
+        alert(L10n.text("moderationTitle"), isPresented: Binding(
+            get: { prompt.presented }, set: { prompt.presented = $0 }
+        )) {
+            Button(L10n.text("moderationShare")) { prompt.finish(.share) }
+            Button(L10n.text("moderationManual")) { prompt.finish(.manual) }
+            Button(L10n.text("cancel"), role: .cancel) { prompt.finish(.cancel) }
+        } message: {
+            Text(verbatim: L10n.text("moderationMessage", ["provider": prompt.provider]))
+        }
+        .onDisappear { prompt.finish(.cancel) }
+    }
+}

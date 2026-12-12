@@ -122,20 +122,25 @@ internal fun NewRequestScreen(
         }
     }
 
+    val ask = rememberPostConsent(store)
     val send = tapped send@{
         if (!canSend) return@send
         errorFelt = false
         nameError = null
-        waiting = true
-        scope.launch {
-            try {
-                // The switch as it stands when the name is known, which is when the request goes.
-                val went = Hailbell.postWhenNameKnown({ Hailbell.anonymous.on.value }) { hidden ->
-                    store.sendRequest(title.trim(), details.trim(), hidden)
+        val subject = title.trim()
+        val description = details.trim()
+        ask { consent ->
+            waiting = true
+            scope.launch {
+                try {
+                    // The switch as it stands when the name is known, which is when the request goes.
+                    val went = Hailbell.postWhenNameKnown({ Hailbell.anonymous.on.value }) { hidden ->
+                        store.sendRequest(subject, description, hidden, consent)
+                    }
+                    if (!went) nameError = L10n.text("requestsOffline")
+                } finally {
+                    waiting = false
                 }
-                if (!went) nameError = L10n.text("requestsOffline")
-            } finally {
-                waiting = false
             }
         }
     }

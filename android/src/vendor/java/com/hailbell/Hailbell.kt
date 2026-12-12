@@ -30,7 +30,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.10.0"
+    const val SDK_VERSION = "1.11.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with

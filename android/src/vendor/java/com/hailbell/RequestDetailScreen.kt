@@ -138,10 +138,11 @@ internal fun RequestDetailScreen(id: String, store: RequestsStore, chat: ChatMod
     }
     LaunchedEffect(leaving, state.gone) { if (leaving && state.gone) onBack() }
 
+    val ask = rememberPostConsent(store)
     val send = send@{
         val text = draft.trim()
         if (text.isEmpty() || sending) return@send
-        store.sendComment(requestId, text, replyingTo)
+        ask { consent -> store.sendComment(requestId, text, replyingTo, consent) }
     }
 
     Box(Modifier.fillMaxSize().background(theme.surface)) {

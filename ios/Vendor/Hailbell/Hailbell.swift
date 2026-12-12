@@ -299,7 +299,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.10.0"
+    public nonisolated static let sdkVersion = "1.11.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before
@@ -382,6 +382,7 @@ public final class Hailbell: ObservableObject {
 
     /// Takes the server's answer about Requests and saves it for the next launch.
     func applyRequests(_ config: RequestsConfig?, appId: String, defaults: UserDefaults = .standard) {
+        requests.moderation = config?.moderation
         if requestsConfig != config { requestsConfig = config }
         postNameKnown = true
         RequestsConfig.save(config, appId: appId, in: defaults)

@@ -22,6 +22,7 @@ struct NewRequestView: View {
     @State private var title = ""
     @State private var details = ""
     @State private var similar: [FeatureRequest] = []
+    @StateObject private var review = ModerationPrompt()
     @State private var sending = false
     /// The post on its way, so Cancel can stop one that is still waiting for the name.
     @State private var posting: Task<Void, Never>?
@@ -61,6 +62,8 @@ struct NewRequestView: View {
                     }
                     if !similar.isEmpty { suggestions(theme) }
                 }
+                // Keep the visible draft identical to the post awaiting the session or consent.
+                .disabled(sending)
                 .padding(16)
                 .animation(reduceMotion ? .easeOut(duration: 0.15) : .hbSmooth, value: similar.map(\.id))
                 .animation(.easeOut(duration: 0.15), value: error)
@@ -86,7 +89,9 @@ struct NewRequestView: View {
             }
         }
         .tint(theme.accent)
+        .moderationAlert(review)
         .interactiveDismissDisabled(sending)
+        .onDisappear { posting?.cancel() }
         .onAppear { focus = .title }
         // Look for the same idea once the typing pauses.
         .task(id: title) {
@@ -216,10 +221,10 @@ struct NewRequestView: View {
                 // The store gives the success or the error haptic when the server answers.
                 try await Self.post(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                                     details: details.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    anonymous: anonymous, name: postName ?? { shown }, store: store)
+                                    anonymous: anonymous, name: postName ?? { shown }, store: store, ask: review.ask)
                 dismiss()
             } catch is CancellationError {
-                // Cancelled while it waited: the form has gone.
+                // Cancelling the alert keeps the draft.
             } catch {
                 self.error = error.localizedDescription
             }
@@ -232,7 +237,7 @@ struct NewRequestView: View {
     /// known, so a switch left on is never dropped because the session had not answered yet.
     @MainActor
     static func post(title: String, details: String, anonymous: Bool, name: () async throws -> String?,
-                     store: RequestsStore) async throws {
+                     store: RequestsStore, ask: RequestsStore.Ask? = nil) async throws {
         let shown: String?
         do {
             // With no connection to the server at all, say so now instead of waiting for a name.
@@ -243,6 +248,6 @@ struct NewRequestView: View {
             throw error
         }
         try Task.checkCancellation()
-        try await store.create(title: title, body: details, anonymous: shown != nil && anonymous)
+        try await store.create(title: title, body: details, anonymous: shown != nil && anonymous, ask: ask)
     }
 }

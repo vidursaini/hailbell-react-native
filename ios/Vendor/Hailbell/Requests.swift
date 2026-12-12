@@ -26,6 +26,14 @@ public enum HailbellPresentation: Equatable {
 /// What the dashboard chose for Requests, from the `requests` field of the session. Nil means the
 /// app is chat only.
 struct RequestsConfig: Codable, Equatable {
+    struct Moderation: Decodable, Equatable {
+        let provider: String
+        let revision: String
+    }
+
+    // Session only. Never restore a recipient from the cached board.
+    var moderation: Moderation?
+
     enum Mode: String, Codable {
         /// `open()` shows the board; a button opens the chat.
         case requestsFirst = "requests_first"
@@ -57,12 +65,17 @@ struct RequestsConfig: Codable, Equatable {
         self.postAsPhoto = postAsPhoto
     }
 
-    private enum CodingKeys: String, CodingKey { case mode, label, names, postAs, postAsPhoto }
+    private enum CodingKeys: String, CodingKey { case mode, label, names, postAs, postAsPhoto, moderation }
 
     /// Only `mode` must be one this SDK knows. Anything else wrong with the field is dropped.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mode = try c.decode(Mode.self, forKey: .mode)
+        if let offer = try? c.decode(Moderation.self, forKey: .moderation),
+           !offer.provider.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !offer.revision.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            moderation = offer
+        }
         let raw = ((try? c.decodeIfPresent(String.self, forKey: .label)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
         label = raw?.isEmpty == false ? raw : nil
         names = (try? c.decodeIfPresent(String.self, forKey: .names)) ?? nil

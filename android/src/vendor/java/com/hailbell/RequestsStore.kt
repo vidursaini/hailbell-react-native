@@ -21,9 +21,9 @@ internal interface RequestsApi {
     suspend fun requests(tab: RequestsTab, sort: RequestsSort, query: String, cursor: String?): RequestsPage
     suspend fun request(id: String): RequestDetail
     /** [anonymous]: this request shows no name, on a board that shows names. */
-    suspend fun createRequest(title: String, body: String, anonymous: Boolean = false): FeatureRequest
+    suspend fun createRequest(title: String, body: String, anonymous: Boolean = false, consent: String? = null): FeatureRequest
     suspend fun vote(id: String, voted: Boolean): VoteAnswer
-    suspend fun comment(requestId: String, body: String, parentId: String?): RequestComment
+    suspend fun comment(requestId: String, body: String, parentId: String?, consent: String? = null): RequestComment
     suspend fun delete(target: RequestsTarget)
     suspend fun report(target: RequestsTarget)
     suspend fun hideAuthor(target: RequestsTarget)
@@ -44,8 +44,8 @@ internal class ClientRequestsApi(private val client: Client) : RequestsApi {
     override suspend fun request(id: String): RequestDetail =
         RequestDetail.parse(client.request("GET", "/v1/requests/${RequestsFormat.segment(id)}"))
 
-    override suspend fun createRequest(title: String, body: String, anonymous: Boolean): FeatureRequest {
-        val out = client.request("POST", "/v1/requests", RequestsFormat.createBody(title, body, anonymous))
+    override suspend fun createRequest(title: String, body: String, anonymous: Boolean, consent: String?): FeatureRequest {
+        val out = client.request("POST", "/v1/requests", RequestsFormat.createBody(title, body, anonymous).putOpt("moderationConsent", consent))
         return FeatureRequest.parse(out.opt("request")) ?: throw org.json.JSONException("No request")
     }
 
@@ -54,8 +54,8 @@ internal class ClientRequestsApi(private val client: Client) : RequestsApi {
         return VoteAnswer(maxOf(0, out.getInt("votes")), out.getBoolean("voted"))
     }
 
-    override suspend fun comment(requestId: String, body: String, parentId: String?): RequestComment {
-        val payload = JSONObject().put("body", body).putOpt("parentId", parentId)
+    override suspend fun comment(requestId: String, body: String, parentId: String?, consent: String?): RequestComment {
+        val payload = JSONObject().put("body", body).putOpt("parentId", parentId).putOpt("moderationConsent", consent)
         val out = client.request("POST", "/v1/requests/${RequestsFormat.segment(requestId)}/comments", payload)
         return RequestComment.parse(out.opt("comment")) ?: throw org.json.JSONException("No comment")
     }
@@ -249,7 +249,8 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
      * Goes up each time the board is emptied for another person. Every call notes it before it
      * waits for the server and drops the answer if it has moved: that answer was the last person's.
      */
-    private var generation = 0
+    internal var generation = 0
+        private set
 
     /**
      * Emptied, and the session for whoever is here now has not started: nothing is asked of the
@@ -737,14 +738,14 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
      * Sends a new request for the sheet: [requestSend] says how it goes. False, and nothing is
      * sent, while one is already on its way.
      */
-    fun sendRequest(title: String, body: String, anonymous: Boolean = false): Boolean {
+    fun sendRequest(title: String, body: String, anonymous: Boolean = false, consent: String? = null): Boolean {
         if (requestSend.value?.busy == true) return false
         val text = title.take(RequestsLimits.TITLE)
         requestSend.value = Sending(text)
         val asked = generation
         scope.launch {
             val end = try {
-                create(title, body, anonymous)
+                create(title, body, anonymous, consent)
                 Sending(text, Sending.Phase.SENT)
             } catch (e: Exception) {
                 Sending(text, Sending.Phase.FAILED, (e as? ApiError)?.message ?: L10n.text("requestsOffline"), refused = refused(e))
@@ -764,13 +765,13 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
      * Sends a comment for a request's screen: [commentSends] says how it goes. False, and nothing
      * is sent, while that request already has one on its way.
      */
-    fun sendComment(requestId: String, body: String, replyingTo: RequestComment?): Boolean {
+    fun sendComment(requestId: String, body: String, replyingTo: RequestComment?, consent: String? = null): Boolean {
         if (commentSends.value[requestId]?.busy == true) return false
         commentSends.value = commentSends.value + (requestId to Sending(body))
         val asked = generation
         scope.launch {
             val end = try {
-                addComment(requestId, body, replyingTo)
+                addComment(requestId, body, replyingTo, consent)
                 Sending(body, Sending.Phase.SENT)
             } catch (e: Exception) {
                 Sending(body, Sending.Phase.FAILED, (e as? ApiError)?.message ?: L10n.text("requestsOffline"))
@@ -786,10 +787,10 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
     }
 
     /** Posts a new request and puts it at the top of the Open lists. Throws an [ApiError] whose message is the sentence to show. */
-    suspend fun create(title: String, body: String, anonymous: Boolean = false): FeatureRequest = write {
+    suspend fun create(title: String, body: String, anonymous: Boolean = false, consent: String? = null): FeatureRequest = write {
         val asked = generation
         val made = try {
-            withSession { it.createRequest(title.take(RequestsLimits.TITLE), body.take(RequestsLimits.BODY), anonymous) }
+            withSession { it.createRequest(title.take(RequestsLimits.TITLE), body.take(RequestsLimits.BODY), anonymous, consent) }
         } catch (e: Exception) {
             throw ApiError((e as? ApiError)?.status ?: 0, sentence(e, Action.CREATE))
         }
@@ -806,10 +807,10 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
     }
 
     /** Posts a comment. Answering a reply attaches to that reply's parent (one level only). */
-    suspend fun addComment(requestId: String, body: String, replyingTo: RequestComment?): Unit = write {
+    suspend fun addComment(requestId: String, body: String, replyingTo: RequestComment?, consent: String? = null): Unit = write {
         val asked = generation
         val made = try {
-            withSession { it.comment(requestId, body.take(RequestsLimits.COMMENT), replyingTo?.parentForReply) }
+            withSession { it.comment(requestId, body.take(RequestsLimits.COMMENT), replyingTo?.parentForReply, consent) }
         } catch (e: Exception) {
             throw ApiError((e as? ApiError)?.status ?: 0, sentence(e, Action.COMMENT))
         }

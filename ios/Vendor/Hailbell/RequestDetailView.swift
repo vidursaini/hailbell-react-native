@@ -15,6 +15,7 @@ struct RequestDetailView: View {
     /// This view, to the store: what it shows loads again after `Hailbell.reset()`.
     @State private var viewer = UUID()
     @State private var replyingTo: RequestComment?
+    @StateObject private var review = ModerationPrompt()
     @State private var sending = false
     @State private var sendError: String?
     @State private var confirm: PostConfirm?
@@ -84,6 +85,7 @@ struct RequestDetailView: View {
                 }
             }
         }
+        .moderationAlert(review)
         .postConfirm($confirm) { c in perform(c) }
         .tint(theme.accent)
         .task(id: id) {
@@ -361,9 +363,11 @@ struct RequestDetailView: View {
         let parent = replyingTo
         Task {
             do {
-                try await store.addComment(to: requestId, body: text, replyingTo: parent)
+                try await store.addComment(to: requestId, body: text, replyingTo: parent, ask: review.ask)
                 draft = ""
                 replyingTo = nil
+            } catch is CancellationError {
+                // Keep the draft and reply target.
             } catch {
                 // The text stays in the field, so nothing typed is lost.
                 sendError = error.localizedDescription

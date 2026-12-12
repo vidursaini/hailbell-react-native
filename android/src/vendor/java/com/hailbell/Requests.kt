@@ -51,7 +51,10 @@ internal data class RequestsConfig(
     val postAs: String? = null,
     /** The picture that goes with [postAs], an https address. Null when there is none. Never saved either. */
     val postAsPhoto: String? = null,
+    val moderation: Moderation? = null,
 ) {
+    data class Moderation(val provider: String, val revision: String)
+
     enum class Mode(val raw: String) {
         /** `open()` shows the board; a button opens the chat. */
         REQUESTS_FIRST("requests_first"),
@@ -83,7 +86,12 @@ internal data class RequestsConfig(
             val postAs = (o.opt("postAs") as? String)?.trim()?.takeIf { it.isNotEmpty() }
             // A picture only ever goes with a name: without one the form has no row to show it in.
             val photo = postAs?.let { PublicProfile.https(o.opt("postAsPhoto")) }
-            return RequestsConfig(mode, label, o.opt("names") as? String, postAs, photo)
+            val moderation = o.optJSONObject("moderation")?.let {
+                val provider = it.opt("provider") as? String
+                val revision = it.opt("revision") as? String
+                if (provider.isNullOrBlank() || revision.isNullOrBlank()) null else Moderation(provider, revision)
+            }
+            return RequestsConfig(mode, label, o.opt("names") as? String, postAs, photo, moderation)
         }
 
         fun title(label: String?): String = label ?: L10n.text("requests")

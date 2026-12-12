@@ -5,9 +5,9 @@ import SwiftUI
 protocol RequestsAPI: AnyObject {
     func requests(tab: RequestsTab, sort: RequestsSort, query: String, cursor: String?) async throws -> RequestsPage
     func request(id: String) async throws -> RequestDetail
-    func createRequest(title: String, body: String, anonymous: Bool) async throws -> FeatureRequest
+    func createRequest(title: String, body: String, anonymous: Bool, moderationConsent: String?) async throws -> FeatureRequest
     func vote(id: String, voted: Bool) async throws -> (votes: Int, voted: Bool)
-    func comment(requestId: String, body: String, parentId: String?) async throws -> RequestComment
+    func comment(requestId: String, body: String, parentId: String?, moderationConsent: String?) async throws -> RequestComment
     func delete(_ target: RequestsTarget) async throws
     func report(_ target: RequestsTarget) async throws
     func hideAuthor(_ target: RequestsTarget) async throws
@@ -28,17 +28,18 @@ extension Client: RequestsAPI {
         try await request("GET", "/v1/requests/\(Self.segment(id))")
     }
 
-    func createRequest(title: String, body: String, anonymous: Bool) async throws -> FeatureRequest {
+    func createRequest(title: String, body: String, anonymous: Bool, moderationConsent: String?) async throws -> FeatureRequest {
         struct Out: Decodable { let request: FeatureRequest }
-        let out: Out = try await request("POST", "/v1/requests", body: Self.createBody(title: title, body: body, anonymous: anonymous))
+        let out: Out = try await request("POST", "/v1/requests", body: Self.createBody(title: title, body: body, anonymous: anonymous, moderationConsent: moderationConsent))
         return out.request
     }
 
     /// What a new request sends. `anonymous` goes only when the person asked for it, so a server
     /// that predates the choice gets the body it always got.
-    static func createBody(title: String, body: String, anonymous: Bool) -> [String: Any] {
+    static func createBody(title: String, body: String, anonymous: Bool, moderationConsent: String? = nil) -> [String: Any] {
         var out: [String: Any] = ["title": title, "body": body]
         if anonymous { out["anonymous"] = true }
+        if let moderationConsent { out["moderationConsent"] = moderationConsent }
         return out
     }
 
@@ -48,12 +49,18 @@ extension Client: RequestsAPI {
         return (max(0, out.votes), out.voted)
     }
 
-    func comment(requestId: String, body: String, parentId: String?) async throws -> RequestComment {
+    func comment(requestId: String, body: String, parentId: String?, moderationConsent: String?) async throws -> RequestComment {
         struct Out: Decodable { let comment: RequestComment }
-        var payload: [String: Any] = ["body": body]
-        if let parentId { payload["parentId"] = parentId }
+        let payload = Self.commentBody(body: body, parentId: parentId, moderationConsent: moderationConsent)
         let out: Out = try await request("POST", "/v1/requests/\(Self.segment(requestId))/comments", body: payload)
         return out.comment
+    }
+
+    static func commentBody(body: String, parentId: String?, moderationConsent: String?) -> [String: Any] {
+        var payload: [String: Any] = ["body": body]
+        if let parentId { payload["parentId"] = parentId }
+        if let moderationConsent { payload["moderationConsent"] = moderationConsent }
+        return payload
     }
 
     func delete(_ target: RequestsTarget) async throws {
@@ -182,6 +189,7 @@ final class RequestsStore: ObservableObject {
     /// dropped, and nothing is asked again until the new session starts.
     func reset() {
         generation += 1
+        moderation = nil
         held = true
         sessionDown = false
         RequestsCache.clear(cacheURL)
@@ -458,10 +466,26 @@ final class RequestsStore: ObservableObject {
 
     // MARK: writing
 
+    var moderation: RequestsConfig.Moderation?
+    enum Review { case share, manual, cancel }
+    typealias Ask = @MainActor (RequestsConfig.Moderation) async -> Review
+
+    // Called with the post already captured. A new person or provider invalidates the prompt.
+    private func consent(_ ask: Ask?) async throws -> String? {
+        guard let offer = moderation else { return nil }
+        let owner = generation
+        guard let ask else { throw CancellationError() }
+        let choice = await ask(offer)
+        try Task.checkCancellation()
+        guard owner == generation, moderation == offer, choice != .cancel else { throw CancellationError() }
+        return choice == .share ? offer.revision : nil
+    }
+
     /// Posts a new request and puts it at the top of the Open lists. Throws the sentence to show.
     /// `anonymous` posts it without the person's name, on a board that shows names.
     @discardableResult
-    func create(title: String, body: String, anonymous: Bool = false) async throws -> FeatureRequest {
+    func create(title: String, body: String, anonymous: Bool = false, ask: Ask? = nil) async throws -> FeatureRequest {
+        let revision = try await consent(ask)
         guard !held, let api = api() else {
             Haptics.error()
             throw APIError(status: 0, message: L10n.text("requestsOffline"))
@@ -469,7 +493,8 @@ final class RequestsStore: ObservableObject {
         let asked = generation
         do {
             let made = try await api.createRequest(title: String(title.prefix(RequestsLimits.title)),
-                                                   body: String(body.prefix(RequestsLimits.body)), anonymous: anonymous)
+                                                   body: String(body.prefix(RequestsLimits.body)), anonymous: anonymous,
+                                                   moderationConsent: revision)
             Haptics.success()
             guard asked == generation else { return made }
             byId[made.id] = made
@@ -489,12 +514,13 @@ final class RequestsStore: ObservableObject {
     }
 
     /// Posts a comment. Answering a reply attaches to that reply's parent (one level only).
-    func addComment(to requestId: String, body: String, replyingTo: RequestComment?) async throws {
+    func addComment(to requestId: String, body: String, replyingTo: RequestComment?, ask: Ask? = nil) async throws {
+        let revision = try await consent(ask)
         guard !held, let api = api() else { throw APIError(status: 0, message: L10n.text("requestsOffline")) }
         let asked = generation
         do {
             let made = try await api.comment(requestId: requestId, body: String(body.prefix(RequestsLimits.comment)),
-                                             parentId: replyingTo?.parentForReply)
+                                             parentId: replyingTo?.parentForReply, moderationConsent: revision)
             guard asked == generation else { return }
             var state = details[requestId] ?? DetailState(loaded: true)
             if !state.comments.contains(where: { $0.id == made.id }) { state.comments.append(made) }
