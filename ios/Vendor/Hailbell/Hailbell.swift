@@ -19,7 +19,8 @@ public final class Hailbell: ObservableObject {
     /// What the dashboard chose for Requests: the server's last answer, or the copy saved on the
     /// phone until it answers. Nil is chat only.
     @Published private(set) var requestsConfig: RequestsConfig?
-    private(set) var client: Client?
+    /// Tests put a client of their own here.
+    var client: Client?
     private var identity = Identity()
     private var pushToken: (token: String, sandbox: Bool)?
     private var placements: [String] = []
@@ -83,7 +84,8 @@ public final class Hailbell: ObservableObject {
         didSet { if shakeToReport { ShakeDetector.install() } }
     }
 
-    private init() {}
+    /// Apps use `shared`. Tests make one of their own to stand for the next launch.
+    init() {}
 
     /// Call once at launch, before anything else.
     public static func configure(appId: String, baseURL: URL = URL(string: "https://api.hailbell.com")!) {
@@ -106,24 +108,31 @@ public final class Hailbell: ObservableObject {
     /// the app's identity secret) to link the chat to the account across devices. Without it the name and
     /// email are shown to you but the chat stays tied to this install.
     public static func identify(userId: String? = nil, name: String? = nil, email: String? = nil, identityToken: String? = nil) {
+        shared.setIdentity(userId: userId, name: name, email: email, identityToken: identityToken)
+    }
+
+    func setIdentity(userId: String?, name: String?, email: String?, identityToken: String?) {
         // Another account than the one in place, without reset() in between.
-        let switched = shared.identity.firebaseIdToken != nil || (shared.identity.userId != nil && shared.identity.userId != userId)
+        let switched = identity.firebaseIdToken != nil || (identity.userId != nil && identity.userId != userId)
         // Many apps call this each time they come to the front, for the person already here. The
         // name a request would show is still theirs, so the form keeps its switch.
-        let samePerson = shared.identity.firebaseIdToken == nil && shared.identity.userId == userId && shared.identity.name == name
-        shared.identity.userId = userId
-        shared.identity.name = name
-        shared.identity.email = email
-        shared.identity.identityToken = identityToken
-        shared.identity.firebaseIdToken = nil
-        shared.firebaseConversation = nil
-        shared.sessionStale()
-        if !samePerson { shared.forgetName() }
+        let samePerson = identity.firebaseIdToken == nil && identity.userId == userId && identity.name == name
+        identity.userId = userId
+        identity.name = name
+        identity.email = email
+        identity.identityToken = identityToken
+        identity.firebaseIdToken = nil
+        firebaseConversation = nil
+        // A public profile that was someone else's is forgotten as after reset(), before the new
+        // session is built. The saved owner decides too, so this also holds at launch.
+        profileIdentified(switched: switched)
+        sessionStale()
+        if !samePerson { forgetName() }
         // A different user than the saved board's, without reset() in between: empty it as reset() does.
-        let board = shared.requests.generation
-        shared.requests.adopt(owner: userId)
-        if switched || shared.requests.generation != board { shared.personChanged() }
-        Task { await shared.refreshSession() }
+        let board = requests.generation
+        requests.adopt(owner: userId)
+        if switched || requests.generation != board { personChanged() }
+        Task { await refreshSession() }
     }
 
     /// Links the chat to a Firebase Auth user, so it follows them to a reinstall or a new phone. Hailbell
@@ -132,22 +141,62 @@ public final class Hailbell: ObservableObject {
     /// `{ try await Auth.auth().currentUser?.getIDToken() }`: ID tokens last an hour, so Hailbell asks
     /// for a fresh one each time it starts a session. Call `reset()` on sign-out.
     public static func identify(name: String? = nil, email: String? = nil, firebaseIdToken: @escaping () async throws -> String?) {
+        shared.setIdentity(name: name, email: email, firebaseIdToken: firebaseIdToken)
+    }
+
+    func setIdentity(name: String?, email: String?, firebaseIdToken: @escaping () async throws -> String?) {
         // An account named by `identify(userId:)` is replaced by a Firebase one: another person.
         // One Firebase user after another can't be told apart here (the SDK sees only a token
-        // closure); `sessionServed` tells them apart when the session answers.
-        let switched = shared.identity.userId != nil || shared.identity.identityToken != nil
+        // closure); `sessionServed` tells them apart for the board when the session answers.
+        let switched = identity.userId != nil || identity.identityToken != nil
         // Called again with the same name, most likely for the Firebase user already here: the
         // switch stays on the form, but nothing posts until the session says whose name it is.
-        let again = shared.identity.firebaseIdToken != nil && shared.identity.name == name
-        shared.identity.userId = nil
-        shared.identity.identityToken = nil
-        shared.identity.name = name
-        shared.identity.email = email
-        shared.identity.firebaseIdToken = firebaseIdToken
-        shared.sessionStale()
-        shared.forgetName(keepShown: again)
-        if switched { shared.personChanged() }
-        Task { await shared.refreshSession() }
+        let again = identity.firebaseIdToken != nil && identity.name == name
+        identity.userId = nil
+        identity.identityToken = nil
+        identity.name = name
+        identity.email = email
+        identity.firebaseIdToken = firebaseIdToken
+        // A public profile that was someone else's is forgotten as after reset(), before the new
+        // session is built. The saved owner decides too, so this also holds at launch.
+        profileIdentified(switched: switched)
+        sessionStale()
+        forgetName(keepShown: again)
+        if switched { personChanged() }
+        Task { await refreshSession() }
+    }
+
+    /// Sets the user's public profile: the name and picture other users of your app know them by,
+    /// such as a username and an avatar. When the Requests board's Names setting in the dashboard
+    /// is "Names and pictures from your app", their requests and comments show this name and
+    /// picture instead of their first name, and the new request form says "Shown as Night Owl 42".
+    ///
+    ///     Hailbell.setProfile(name: "Night Owl 42", photoURL: URL(string: "https://cdn.example.com/u/42.jpg"))
+    ///
+    /// Call it whenever you like: before or after `identify`, at every launch, and for people who
+    /// are not signed in. It is kept on the phone, and calling it again with the same values does
+    /// nothing. Nil clears that field: `setProfile(name: nil, photoURL: nil)` removes the profile.
+    ///
+    /// The profile belongs to the person using the app. `reset()` and `deleteData()` forget it on
+    /// this phone, and so does `identify` when it names a different person than the one signed in
+    /// (another `userId`, or a Firebase sign-in replacing a `userId` one or the other way round).
+    /// Nothing is sent about it then: the person who left keeps their profile on their account,
+    /// and the next person's is left as it was. `identify` again for the same person keeps it, and
+    /// so does a sign-in by someone who was not signed in. Call it again after the person changes.
+    /// Only `setProfile(name: nil, photoURL: nil)` removes a profile from an account. The phone
+    /// remembers who the profile was set for, so all of this also holds after the app restarts.
+    ///
+    /// One case the phone cannot see: a Firebase or identity-token user replaced by another one
+    /// without `reset()` in between. The phone never learns their user ids, so the profile stays
+    /// and goes to the new person's account until the app calls `setProfile` for them. To avoid
+    /// that, call `reset()` at sign-out, and call `setProfile` after `identify` whenever the
+    /// signed-in user changes.
+    ///
+    /// Everyone on the board can see it, so pass only what is already public in your app. The name
+    /// is cut to 40 characters, and the picture must be an `https` address of at most 500
+    /// characters; anything else counts as no picture.
+    public static func setProfile(name: String?, photoURL: URL?) {
+        shared.updateProfile(PublicProfile(name: name, photoURL: photoURL))
     }
 
     /// Extra context shown next to the conversation, e.g. ["plan": "free", "appVersion": "2.3"].
@@ -164,6 +213,7 @@ public final class Hailbell: ObservableObject {
         let someone = shared.identity.userId != nil || shared.identity.identityToken != nil
             || shared.identity.firebaseIdToken != nil || shared.requests.hasOwner
         shared.identity = Identity()
+        shared.forgetProfile()
         shared.firebaseConversation = nil
         shared.sessionStale()
         shared.forgetName()
@@ -179,16 +229,22 @@ public final class Hailbell: ObservableObject {
     public static func deleteData() async throws {
         guard let client = shared.client else { return }
         try await client.deleteData()
-        // Forget who they were too. Otherwise the next session signs the same person straight back in
-        // and recreates the contact, name and email that were just deleted.
-        shared.identity = Identity(metadata: shared.identity.metadata)
-        shared.firebaseConversation = nil
-        shared.sessionStale()
-        shared.forgetName()
-        shared.chat.reset()
-        shared.requests.reset()
-        shared.personChanged()
+        shared.dataDeleted()
         await shared.refreshSession()
+    }
+
+    /// The server deleted this person: forget who they were too. Otherwise the next session signs
+    /// the same person straight back in and recreates the contact, name and email that were just
+    /// deleted. Their public profile is forgotten with them.
+    func dataDeleted() {
+        identity = Identity(metadata: identity.metadata)
+        forgetProfile()
+        firebaseConversation = nil
+        sessionStale()
+        forgetName()
+        chat.reset()
+        requests.reset()
+        personChanged()
     }
 
     /// Notes the screen the user is on, e.g. "Settings". A bug report carries the last 10, so you can
@@ -243,7 +299,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.9.0"
+    public nonisolated static let sdkVersion = "1.10.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before
@@ -446,6 +502,21 @@ public final class Hailbell: ObservableObject {
     // MARK: internal
 
     private var sessionGeneration = 0
+    /// The profile carried by each session request that is with the server and has not ended yet,
+    /// by its generation. A request is here only while it travels (it times out after 20 seconds
+    /// without an answer), never while the app's Firebase token closure is still being asked.
+    /// Requests that say nothing about a profile are not here: the server keeps what it had.
+    private var profilesOnTheWay: [Int: PublicProfile] = [:]
+    /// Sessions waiting for those to end before they send another profile.
+    private var profileWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// A session request ended (answered, failed or timed out): the ones waiting look again.
+    private func profileArrived(_ generation: Int) {
+        guard profilesOnTheWay.removeValue(forKey: generation) != nil else { return }
+        let waiting = profileWaiters
+        profileWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
 
     /// Another person is using the app from here on: a request push tapped before this was the
     /// last person's, and the request a push opened is no longer followed.
@@ -473,7 +544,7 @@ public final class Hailbell: ObservableObject {
         if !keepShown, requestsConfig?.postAs != nil { requestsConfig = requestsConfig?.withoutName }
     }
 
-    /// The first name a new request would show, or nil when it would show none. "Not known yet"
+    /// The name a new request would show, or nil when it would show none. "Not known yet"
     /// is neither: this waits for the session of whoever is here now, so a request is never posted
     /// with a name because the answer about the name had not arrived. Throws the sentence to show
     /// when that session could not start, and asks for it again.
@@ -495,6 +566,99 @@ public final class Hailbell: ObservableObject {
         for waiter in waiting { waiter.resume() }
     }
 
+    // MARK: the public profile (Profile.swift)
+
+    /// Where the profile is kept. Tests swap it.
+    var profileDefaults: UserDefaults = .standard
+
+    /// The profile on the phone and who it was set for.
+    private var savedProfile: SavedProfile? { PublicProfile.record(in: profileDefaults) }
+
+    /// Who is using the app, as far as the phone can tell. At launch that is nobody, until
+    /// `identify` says otherwise.
+    private var profileOwnerNow: ProfileOwner {
+        if let userId = identity.userId { return ProfileOwner(kind: .user, userId: userId) }
+        if identity.firebaseIdToken != nil || identity.identityToken != nil { return ProfileOwner(kind: .unknown) }
+        return ProfileOwner()
+    }
+
+    /// The app set a new profile before saying who is here, on a phone whose saved profile was a
+    /// signed-in person's (they were signed in when the app last closed). Until `identify`, the
+    /// sessions of this launch are for nobody and leave it out: it is most likely for the person
+    /// about to be named, not for the install's signed-out chat. Not saved: if nobody signs in,
+    /// the next launch sends it as a signed-out profile.
+    private var profileAwaitsIdentify = false
+
+    /// What the next session says about the profile: the one the app set, an empty one (the app
+    /// cleared it with `setProfile(name: nil, photoURL: nil)` and the server has not heard yet),
+    /// or nil for nothing at all. A profile set for someone else than the session is for is not
+    /// sent: at launch, the session that goes before `identify` is for nobody, and says nothing
+    /// about the profile of the person who was signed in last time.
+    var profileToSend: PublicProfile? {
+        guard !profileAwaitsIdentify, let saved = savedProfile, saved.owner.matches(profileOwnerNow) else { return nil }
+        return saved.profile
+    }
+
+    /// `setProfile`. The same values as the saved ones change nothing, whoever is signed in at
+    /// this moment: many apps call it at every launch, often before `identify`, and the saved
+    /// profile keeps its owner so that `identify` can still tell whose it is. A change is saved
+    /// for whoever is here now and a session started, so the server learns it; until that
+    /// session answers, the name a request would show is not known (it may be this one now).
+    func updateProfile(_ next: PublicProfile) {
+        let saved = savedProfile
+        guard next != (saved?.profile ?? PublicProfile()) else { return }
+        let owner = profileOwnerNow
+        if owner.kind == .signedOut, let saved, saved.owner.kind != .signedOut { profileAwaitsIdentify = true }
+        // An empty one stays saved until a session has carried it: that is how the server hears "cleared".
+        PublicProfile.save(next, owner: owner, in: profileDefaults)
+        // Nothing to send until `identify`, whose session carries it.
+        guard !profileAwaitsIdentify else { return }
+        sessionStale()
+        forgetName()
+        Task { await refreshSession() }
+    }
+
+    /// `identify` said who is here now (`identity` is already theirs). A profile set for someone
+    /// else is forgotten: `switched` is what this launch saw, and the saved owner covers a
+    /// profile left from the last launch, when the app was closed without `reset()`. A profile
+    /// set while nobody was signed in becomes this person's. One Firebase or identity-token
+    /// user after another looks the same from here, so the profile stays.
+    private func profileIdentified(switched: Bool) {
+        profileAwaitsIdentify = false
+        guard let saved = savedProfile else { return }
+        let now = profileOwnerNow
+        if switched || !saved.owner.passes(to: now) {
+            forgetProfile()
+        } else if !saved.owner.matches(now) {
+            PublicProfile.save(saved.profile, owner: now, in: profileDefaults)
+        }
+    }
+
+    /// `reset()`, `deleteData()` and an `identify` that names someone else: the profile was the
+    /// last person's, and so was a change to it (a set or a clear) that the server has not
+    /// answered yet. Both are forgotten here and nothing is sent about them: sessions leave
+    /// `profile` out until the app calls `setProfile` again. Saving an empty profile instead would
+    /// put a clear on the next person's first session and wipe the profile they set on another
+    /// phone. A request already travelling was made with the last person's identity, so it can
+    /// only reach their account.
+    ///
+    /// The removal is written out at once. Should the app be killed before that lands, the
+    /// profile that comes back still names its owner: it is not sent for anyone else, and the
+    /// next `identify` for another user id forgets it again.
+    private func forgetProfile() {
+        profileAwaitsIdentify = false
+        guard profileDefaults.object(forKey: PublicProfile.key) != nil else { return }
+        PublicProfile.save(nil, in: profileDefaults)
+        profileDefaults.synchronize()
+    }
+
+    /// A session carried `sent`. A profile the app cleared needs saying once: after that, sessions
+    /// leave the field out, so nothing here overwrites a profile set from another device.
+    func profileSent(_ sent: PublicProfile?) {
+        guard let sent, sent.isEmpty, savedProfile?.profile == sent else { return }
+        PublicProfile.save(nil, in: profileDefaults)
+    }
+
     /// The identity changed, or a session is being asked for: the one in hand is not to be trusted.
     private func sessionStale() {
         sessionLive = false
@@ -514,9 +678,36 @@ public final class Hailbell: ObservableObject {
         let generation = sessionGeneration
         sessionStale()
         requestPush.sessionAsked()
+        // Sessions travel separately, so the server may hear them in any order. One carrying
+        // another profile than this would (last launch's, say) could arrive after this one and
+        // put the old name back, while the form says "Shown as" the new one. So a session that
+        // carries a profile waits for those to end, however they end: each is a request with the
+        // server, which gives up after 20 seconds. Sessions with the same profile overlap as
+        // before, and one that says nothing about a profile (an app that never sets one, or the
+        // first session after a change of person) changes none and waits for nothing.
+        while let mine = profileToSend, profilesOnTheWay.values.contains(where: { $0 != mine }) {
+            await withCheckedContinuation { profileWaiters.append($0) }
+        }
+        // A newer session was asked for meanwhile: it carries what this one would have.
+        guard generation == sessionGeneration else { return }
         do {
-            let session = try await client.startSession(identity: identity)
+            let profile = profileToSend
+            // This asks the app's Firebase token closure, which may take long or never return.
+            // Nothing waits for a session that is still here: it has sent no profile yet.
+            let body = try await client.sessionBody(identity: identity, profile: profile)
+            // A newer session was asked for while the token was fetched. This one is not sent at
+            // all, so it cannot reach the server after the newer one with an older profile.
             guard generation == sessionGeneration else { return }
+            let session: Session
+            do {
+                profilesOnTheWay[generation] = profile
+                defer { profileArrived(generation) }
+                session = try await client.startSession(body: body)
+            }
+            guard generation == sessionGeneration else { return }
+            profileSent(profile)
+            // The connection is here again: pictures that did not load get another try.
+            PhotoLoader.shared.retry()
             client.token = session.token
             unreadCount = session.unread
             // A screen that is already up keeps the plan it opened with; this applies from the next open.

@@ -78,6 +78,11 @@ public final class HailbellModule: Module {
       HailbellRN.onMain { [weak self] in self?.finishTokenRequest(requestId, token: token) }
     }
 
+    // The public name and picture for the Requests board. Null clears that field.
+    Function("setProfile") { (name: String?, photoUrl: String?) in
+      HailbellRN.onMain { Hailbell.setProfile(name: name, photoURL: photoUrl.flatMap(URL.init(string:))) }
+    }
+
     Function("setMetadata") { (metadata: [String: String]) in
       HailbellRN.onMain { Hailbell.setMetadata(metadata) }
     }

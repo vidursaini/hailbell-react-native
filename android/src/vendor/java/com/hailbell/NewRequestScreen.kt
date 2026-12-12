@@ -60,12 +60,14 @@ import kotlinx.coroutines.delay
  * The sheet for a new request: a title and optional details. While the title is typed it offers up
  * to three requests that already say the same, each with "Vote for this instead". [onOpen] shows a
  * request on the board (after voting for an existing one instead); [onDone] closes the sheet.
- * [postAs] is the first name the board would show for this person: while it is set, a switch under
- * the details lets them post this one without it. Until the SDK knows that name (the session has
+ * [postAs] is the name the board would show for this person, and [postAsPhoto] the picture with it:
+ * while the name is set, a switch under the details lets them post this one without either. Until the SDK knows that name (the session has
  * not answered yet for this person), Post waits for it, so a choice to hide the name is never lost.
  */
 @Composable
-internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, postAs: String?, onOpen: (String) -> Unit, onDone: () -> Unit) {
+internal fun NewRequestScreen(
+    store: RequestsStore, theme: ChatTheme, postAs: String?, postAsPhoto: String?, onOpen: (String) -> Unit, onDone: () -> Unit,
+) {
     var title by rememberSaveable { mutableStateOf("") }
     var details by rememberSaveable { mutableStateOf("") }
     var similar by remember { mutableStateOf<List<FeatureRequest>>(emptyList()) }
@@ -175,7 +177,7 @@ internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, postAs: St
                     options = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 ) { details = it.take(RequestsLimits.BODY) }
             }
-            if (postAs != null) AnonymousRow(anonymous, postAs, theme, enabled = !sending) { on ->
+            if (postAs != null) AnonymousRow(anonymous, postAs, postAsPhoto, theme, enabled = !sending) { on ->
                 view.haptic(if (on) Haptic.ON else Haptic.OFF)
                 Hailbell.anonymous.set(on)
             }
@@ -195,10 +197,10 @@ internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, postAs: St
 
 /**
  * "Post anonymously", with a line under it that says what the switch does as it stands: the name
- * the request would show, or that none will. The whole row is the switch.
+ * (and picture) the request would show, or that none will. The whole row is the switch.
  */
 @Composable
-private fun AnonymousRow(on: Boolean, postAs: String, theme: ChatTheme, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun AnonymousRow(on: Boolean, postAs: String, photo: String?, theme: ChatTheme, enabled: Boolean, onChange: (Boolean) -> Unit) {
     val caption = if (on) L10n.text("postAnonymouslyOn") else L10n.text("postAnonymouslyOff", mapOf("name" to postAs))
     Row(
         Modifier.fillMaxWidth().clip(REQUEST_CARD).background(theme.card)
@@ -208,7 +210,11 @@ private fun AnonymousRow(on: Boolean, postAs: String, theme: ChatTheme, enabled:
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(L10n.text("postAnonymously"), style = ChatType.body, color = theme.primary)
-            Text(caption, style = ChatType.footnote, color = theme.secondary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Switched on, the picture is left off with the name.
+                AuthorPhoto(AnonymousChoice.shownPhoto(on, photo), theme)
+                Text(caption, style = ChatType.footnote, color = theme.secondary)
+            }
         }
         Switch(
             on, onCheckedChange = null,

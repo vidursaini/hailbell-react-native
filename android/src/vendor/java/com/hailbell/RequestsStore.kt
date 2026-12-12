@@ -469,6 +469,18 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
 
     // lists
 
+    /** Pull to refresh on the board: [load], and pictures that failed before get another try. */
+    suspend fun refresh(key: RequestsListKey) {
+        FailedPhotos.clear()
+        load(key)
+    }
+
+    /** Pull to refresh on a request: [loadDetail], and pictures that failed before get another try. */
+    suspend fun refreshDetail(id: String) {
+        FailedPhotos.clear()
+        loadDetail(id)
+    }
+
     /** Shows the saved copy at once (the first time), then asks the server for the first page. */
     suspend fun load(key: RequestsListKey) {
         var state = lists.value[key] ?: ListState()

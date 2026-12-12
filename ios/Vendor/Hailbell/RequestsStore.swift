@@ -287,6 +287,8 @@ final class RequestsStore: ObservableObject {
             guard let api = api() else { throw APIError(status: 0, message: "") }
             let page = try await api.requests(tab: key.tab, sort: key.sort, query: key.query, cursor: nil)
             guard asked == generation, listLoads[key] == turn else { return }
+            // The board has fresh answers: pictures that did not load get another try.
+            PhotoLoader.shared.retry()
             absorb(page.requests)
             lists[key] = ListState(ids: Self.unique(page.requests.map(\.id)), next: page.next, loaded: true)
             if let c = page.counts, key.query.isEmpty { counts = c }

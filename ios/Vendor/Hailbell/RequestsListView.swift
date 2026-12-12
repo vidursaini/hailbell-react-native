@@ -120,6 +120,7 @@ struct RequestsBoard: View {
         .navigationDestination(isPresented: $routeShown) { destination }
         .sheet(isPresented: $composing) {
             NewRequestView(store: store, chat: chat, postAs: hailbell.requestsConfig?.postAs,
+                           postAsPhoto: hailbell.requestsConfig?.postAsPhoto,
                            postName: { try await hailbell.postName() }, onOpen: { id in show(.detail(id)) })
                 // The board's look, read here: a sheet would otherwise take the window's.
                 .hailbellSheetLook(scheme)

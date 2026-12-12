@@ -37,14 +37,20 @@ internal data class RequestsConfig(
     val mode: Mode,
     /** The owner's word for "Requests", used in titles and the search field. */
     val label: String? = null,
-    /** "anonymous" or "first": how the server names users. The server applies it; kept for reference. */
+    /**
+     * "anonymous", "first" or "profile" (the app's own public names and pictures, [PublicProfile]):
+     * how the server names users. The server applies it; kept for reference.
+     */
     val names: String? = null,
     /**
-     * The first name this person's requests would show, when the board shows names and they have
-     * one. Null otherwise, and from a server that doesn't send it. While it is set, the new request
-     * form offers to post without it. It is never saved on the phone: it comes with each session.
+     * The name this person's requests would show (their public name on a "profile" board, else
+     * their first name), when the board shows names and they have one. Null otherwise, and from a
+     * server that doesn't send it. While it is set, the new request form offers to post without it.
+     * It is never saved on the phone: it comes with each session.
      */
     val postAs: String? = null,
+    /** The picture that goes with [postAs], an https address. Null when there is none. Never saved either. */
+    val postAsPhoto: String? = null,
 ) {
     enum class Mode(val raw: String) {
         /** `open()` shows the board; a button opens the chat. */
@@ -75,7 +81,9 @@ internal data class RequestsConfig(
             val mode = Mode.entries.firstOrNull { it.raw == raw } ?: return null
             val label = (o.opt("label") as? String)?.trim()?.takeIf { it.isNotEmpty() }
             val postAs = (o.opt("postAs") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            return RequestsConfig(mode, label, o.opt("names") as? String, postAs)
+            // A picture only ever goes with a name: without one the form has no row to show it in.
+            val photo = postAs?.let { PublicProfile.https(o.opt("postAsPhoto")) }
+            return RequestsConfig(mode, label, o.opt("names") as? String, postAs, photo)
         }
 
         fun title(label: String?): String = label ?: L10n.text("requests")
@@ -120,13 +128,334 @@ internal class AnonymousChoice(load: () -> Boolean, private val save: (Boolean) 
          * ([postAs] is the name the board would show; with none there is nothing to leave off).
          */
         fun sends(on: Boolean, postAs: String?): Boolean = on && postAs != null
+
+        /** The picture the form shows before "Shown as …": [photo] while the switch is off, none once it is on. */
+        fun shownPhoto(on: Boolean, photo: String?): String? = photo.takeIf { !on }
     }
 }
 
 /**
- * The first name a new request would show for the person using the app, as far as the SDK knows.
- * It comes with each session and is never saved, so it is not known when the app starts, and not
- * known again when another person takes over, until their session answers. While it is not known
+ * The public name and picture the app gave for the person using it (`Hailbell.setProfile`): what a
+ * Requests board set to "Names and pictures from your app" shows on their requests and comments.
+ */
+internal data class PublicProfile(val name: String? = null, val photoUrl: String? = null) {
+    val isEmpty: Boolean get() = name == null && photoUrl == null
+
+    /** The session's `profile` field. Both keys always go, null included: the server replaces both. */
+    fun json(): JSONObject = JSONObject().put("name", name ?: JSONObject.NULL).put("photoUrl", photoUrl ?: JSONObject.NULL)
+
+    companion object {
+        /**
+         * What the app passed, tidied the way the server would: a name without outer spaces (empty
+         * is none), and a picture only when its address is https.
+         */
+        fun clean(name: String?, photoUrl: String?): PublicProfile =
+            PublicProfile(name?.trim()?.takeIf { it.isNotEmpty() }, https(photoUrl))
+
+        /** The server's limit on a picture's address. */
+        const val MOST_ADDRESS = 500
+
+        /**
+         * [value] when it is an address a picture may be loaded from, else null: see
+         * [photoProblem]. The screens load pictures only from addresses that passed here.
+         */
+        fun https(value: Any?): String? = if (photoProblem(value) == null) (value as String).trim() else null
+
+        /**
+         * Why [value] is not an address a picture may be loaded from, or null when it is one. The
+         * rule is the server's (`cleanPhotoUrl` in worker/src/requests.js), read from the text
+         * itself: `https://`, at most 500 characters, no space or character that a real address
+         * has percent-encoded, no user name or password, and a normal public host name (a dot, no
+         * IP address of either kind, no private network suffix, no trailing dot).
+         */
+        fun photoProblem(value: Any?): String? {
+            val text = (value as? String)?.trim() ?: return "it is not text"
+            if (text.isEmpty()) return "it is empty"
+            if (text.length > MOST_ADDRESS) return "it is longer than $MOST_ADDRESS characters"
+            if (!text.startsWith("https://", ignoreCase = true)) return "it does not start with https://"
+            text.firstOrNull { it.isWhitespace() || it in UNSAFE || it.code < 0x20 || it.code in 0x7f..0x9f }?.let {
+                return if (it.isWhitespace() || it.isISOControl()) "it has a space or a control character in it" else "it has the character $it in it, which an address has percent-encoded"
+            }
+            val end = text.indexOfAny(charArrayOf('/', '?', '#'), 8).let { if (it == -1) text.length else it }
+            val authority = text.substring(8, end)
+            if ('@' in authority) return "it has a user name or password before the host"
+            return hostProblem(authority)
+        }
+
+        /** Characters the server refuses anywhere in an address: they could end an HTML attribute, a CSS url() or a Markdown link. */
+        private const val UNSAFE = "\"'<>`\\(){}|^"
+        private val HOST_LABEL = Regex("[a-z0-9_-]{1,63}")
+        private val HOST_TLD = Regex("[a-z]{2,63}|xn--[a-z0-9-]{1,59}")
+        private val PRIVATE_SUFFIXES = listOf("local", "localhost", "internal", "lan", "home.arpa")
+
+        /** Why the host (with its port, if any) between `https://` and the path is not a normal public host name, or null. */
+        private fun hostProblem(authority: String): String? {
+            if (authority.startsWith("[")) return "its host is an IP address"
+            val colon = authority.lastIndexOf(':')
+            if (colon != -1 && !authority.substring(colon + 1).let { it.length <= 5 && it.all(Char::isDigit) }) return "its port is not a number"
+            val typed = if (colon == -1) authority else authority.substring(0, colon)
+            if (typed.isEmpty()) return "it has no host"
+            if (typed.endsWith(".")) return "its host ends in a dot"
+            // A name in another script is the same host as its punycode form, which is what the server keeps.
+            val host = (if (typed.all { it.code < 0x80 }) typed else runCatching { java.net.IDN.toASCII(typed) }.getOrNull() ?: return "its host is not a public host name")
+                .lowercase(java.util.Locale.ROOT)
+            if (host.length > 253) return "its host is too long"
+            val labels = host.split('.')
+            if (labels.size < 2) return "its host has no dot in it"
+            if (labels.all { l -> l.isNotEmpty() && l.all(Char::isDigit) } || labels.last().let { it.isNotEmpty() && (it.all(Char::isDigit) || it.startsWith("0x")) }) return "its host is an IP address"
+            PRIVATE_SUFFIXES.firstOrNull { host == it || host.endsWith(".$it") }?.let { return "its host ends in .$it, a private network name" }
+            if (!labels.all(HOST_LABEL::matches) || !HOST_TLD.matches(labels.last())) return "its host is not a public host name"
+            return null
+        }
+
+        /** Kept per App ID, like the anonymous choice. */
+        fun key(appId: String) = "requests.profile.$appId"
+
+        /** What [json] wrote, read back and tidied again. Null when nothing (readable) was saved. */
+        fun decode(saved: String?): PublicProfile? {
+            if (saved.isNullOrEmpty()) return null
+            val o = runCatching { JSONObject(saved) }.getOrNull() ?: return null
+            return clean(o.opt("name") as? String, o.opt("photoUrl") as? String)
+        }
+    }
+}
+
+/**
+ * Who a saved profile was set for, kept with it on the phone. Null is someone who was not signed
+ * in; a profile saved without one counts as that. `u:<id>` is a user named by `userId` or by the
+ * `sub` of an identity token. [FIREBASE] is a Firebase user and [UNREADABLE] an identity token
+ * whose user the phone can't read: the phone never learns who either is, so it cannot tell one
+ * such person from the next.
+ */
+internal object ProfileOwner {
+    const val FIREBASE = "fb"
+    const val UNREADABLE = "?"
+
+    /** Who [identity] is, as an owner. */
+    fun of(identity: Identity): String? = when {
+        identity.firebaseIdToken != null -> FIREBASE
+        else -> Sessions.person(identity)?.let { "u:$it" } ?: identity.identityToken?.let { UNREADABLE }
+    }
+
+    /**
+     * True when an `identify` as [now] puts another person in [owner]'s place, as far as the phone
+     * can tell. Signing in (the owner was not signed in) is the same person getting an account.
+     * One Firebase user after another, or one unreadable identity token after another, is not
+     * counted: the phone can't see whose they are, and an app that identifies at every resume
+     * must keep its profile.
+     */
+    fun another(owner: String?, now: String?): Boolean = owner != null && owner != now
+
+    /** The owner saved with a profile ([ProfileMemory]'s copy on the phone). */
+    fun decode(saved: String?): String? =
+        runCatching { JSONObject(saved ?: return null).opt("owner") as? String }.getOrNull()?.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * What this phone has to tell the server about the profile. Null when there is nothing to say (the
+ * app never set one, it was another person's, or the app cleared it and the server has heard): the
+ * session then leaves `profile` out, and the server keeps what it has. A profile the app set goes
+ * with every session of the person it was set for ([owner], saved with it, so the rule holds
+ * across launches too). An empty one is a clear waiting to be said once: the app asked for it with
+ * `setProfile(null, null)`. [attach] gives it the phone's storage at `configure`; what happened
+ * before that waits in memory and is judged against the saved copy then.
+ */
+internal class ProfileMemory {
+    /** Writes the saved copy; null removes it. */
+    private var save: ((String?) -> Unit)? = null
+
+    /** Set or forgotten before [attach]. */
+    private var early = false
+
+    /** Forgotten before [attach]: the saved copy was the last person's, whatever it holds. */
+    private var forgot = false
+
+    var current: PublicProfile? = null
+        private set
+
+    /** Who [current] was set for ([ProfileOwner]). Means something only while there is one. */
+    var owner: String? = null
+        private set
+
+    /**
+     * The app set new values before saying who is here, on a phone whose saved profile was a
+     * signed-in person's (they were signed in when the app last closed). Until `identify`, the
+     * sessions of this launch are for nobody and leave it out: it is most likely for the person
+     * about to be named, not for the install's signed-out chat. Not saved: if nobody signs in,
+     * the next launch sends it as a signed-out profile.
+     */
+    private var awaitsIdentify = false
+
+    /**
+     * [now] is who the app has identified already, if it called `identify` before `configure`.
+     * True when the saved profile was another person's and was forgotten.
+     */
+    fun attach(load: () -> String?, save: (String?) -> Unit, now: String? = null): Boolean {
+        this.save = save
+        val text = runCatching(load).getOrNull()
+        val saved = PublicProfile.decode(text).takeIf { !forgot }
+        val savedOwner = saved?.let { ProfileOwner.decode(text) }
+        val said = current.takeIf { early }
+        early = false
+        forgot = false
+        if (said != null && said != (saved ?: PublicProfile())) {
+            // New values, set before `configure`: they win over the saved copy.
+            if (savedOwner != null && now == null) awaitsIdentify = true
+            write()
+            return false
+        }
+        // Nothing new was said: the saved copy stands, with whose it is.
+        current = saved
+        owner = savedOwner
+        if (saved == null && text != null) write()
+        // With nobody identified yet it waits as it is: `identify` judges it when it comes.
+        return now != null && identified(now)
+    }
+
+    /**
+     * `setProfile` while [now] is using the app. False, with nothing to send, when [profile] is
+     * what the phone holds already, whoever is signed in at this moment: many apps call it at
+     * every launch, often before `identify`, and the saved profile keeps its owner so `identify`
+     * can still tell whose it is. An app with no profile to give says nothing new by passing
+     * nulls. A change is [now]'s from here on. It is also false, with the change saved, when it
+     * waits for `identify` ([awaitsIdentify]): that session carries it.
+     */
+    fun set(profile: PublicProfile, now: String? = null): Boolean {
+        if (save == null) {
+            // Before `configure` the saved copy is not known: `attach` compares the two.
+            if (early && profile == current) return false
+            current = profile
+            owner = now
+            early = true
+            return true
+        }
+        val had = current
+        if (profile == (had ?: PublicProfile())) return false
+        if (had != null && owner != null && now == null) awaitsIdentify = true
+        current = profile
+        owner = now
+        write()
+        return !awaitsIdentify
+    }
+
+    /**
+     * `identify` as [now], also the first one after a launch, when [owner] is all that says whose
+     * the saved profile is. Another person than the owner: forgotten, true. Otherwise it stays,
+     * and someone who was not signed in until now takes it with them.
+     */
+    fun identified(now: String?): Boolean {
+        awaitsIdentify = false
+        if (current == null) return false
+        if (ProfileOwner.another(owner, now)) {
+            forget()
+            return true
+        }
+        own(now)
+        return false
+    }
+
+    /**
+     * Another person takes over (`reset()`, `deleteData()`, `identify` as someone else): the name
+     * and picture were the last person's, so they are forgotten here and nothing is said to the
+     * server about them. That includes a set or a clear the server has not answered yet: it was
+     * made for the person before, and never rides on the next person's session. True when there
+     * was something to forget.
+     */
+    fun forget(): Boolean {
+        val had = current != null
+        current = null
+        owner = null
+        awaitsIdentify = false
+        if (save == null) {
+            early = true
+            forgot = true
+        } else if (had) write()
+        return had
+    }
+
+    /**
+     * What a session for [now] carries. Nothing when the profile is someone else's: a signed-in
+     * person's never goes with the anonymous session `configure` starts before the app's
+     * `identify`, and new values that wait for `identify` don't either.
+     */
+    fun forSession(now: String?): PublicProfile? = current?.takeIf { !awaitsIdentify && owner == now }
+
+    /**
+     * A session carried [sent]. A cleared profile needs saying once: after that sessions leave the
+     * field out, so nothing here overwrites a profile set from another device.
+     */
+    fun sent(sent: PublicProfile?) {
+        if (sent == null || !sent.isEmpty || current != sent) return
+        current = null
+        owner = null
+        write()
+    }
+
+    private fun own(next: String?) {
+        if (next == owner) return
+        owner = next
+        if (save != null) write()
+    }
+
+    private fun write() {
+        runCatching { save?.invoke(current?.let { it.json().putOpt("owner", owner).toString() }) }
+    }
+}
+
+/**
+ * The session requests that are on their way to the server with a profile. The app starts several
+ * sessions close together (`configure`, `identify`, `setProfile`), and the server may hear them in
+ * any order: an older one that carries the previous profile could arrive after the newer one and
+ * put that profile back, while the app shows the new name. So a session waits for the requests
+ * still out with another profile before its own goes. Sessions with the same profile go at once as
+ * before. Only the request itself is noted, which the client gives up on after 20 seconds
+ * ([Client.http]), never the app's own code that runs before it. Used on one thread (the main one).
+ */
+internal class ProfileFlights {
+    private class Flight(val profile: PublicProfile, val done: kotlinx.coroutines.CompletableJob = kotlinx.coroutines.Job())
+
+    private val out = ArrayList<Flight>()
+
+    /**
+     * Returns once no request is out with a profile other than [profile], or after [bound]
+     * milliseconds. A request still out by then is stuck: it is no longer waited for, by this
+     * session or a later one.
+     */
+    suspend fun clearFor(profile: PublicProfile?, bound: Long = BOUND) {
+        val cleared = kotlinx.coroutines.withTimeoutOrNull(bound) {
+            while (true) (out.firstOrNull { it.profile != profile } ?: break).done.join()
+            true
+        }
+        if (cleared == null) out.removeAll { it.profile != profile }
+    }
+
+    /** Runs the session request [call], noted as out with [profile] until it answers or fails. */
+    suspend fun <T> carry(profile: PublicProfile?, call: suspend () -> T): T {
+        val flight = profile?.let(::Flight)?.also(out::add)
+        try {
+            return call()
+        } finally {
+            flight?.let {
+                out.remove(it)
+                it.done.complete()
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * The longest a session waits for older requests, in milliseconds. Longer than the 20
+         * seconds a request may take, so in practice the request ends first and the order holds.
+         */
+        const val BOUND = 25_000L
+    }
+}
+
+/**
+ * The name (and picture) a new request would show for the person using the app, as far as the SDK
+ * knows. It comes with each session and is never saved, so it is not known when the app starts, and
+ * not known again when another person takes over or the app changes their public profile, until
+ * their session answers. While it is not known
  * the new request form does not post: a request sent then could not carry "Post anonymously", and
  * would show the name of someone who chose to hide it.
  */
@@ -136,8 +465,11 @@ internal class PostingName {
     /** No session has answered for this person yet. */
     data object Unknown : State
 
-    /** The server's answer: [name], or null when their requests show no name (nothing to hide). */
-    data class Known(val name: String?) : State
+    /**
+     * The server's answer: [name], or null when their requests show no name (nothing to hide), and
+     * the picture shown with it, if any.
+     */
+    data class Known(val name: String?, val photo: String? = null) : State
 
     val state = MutableStateFlow<State>(Unknown)
 
@@ -154,8 +486,8 @@ internal class PostingName {
 
     fun forget() { state.value = Unknown }
 
-    /** The newest session answered: [postAs] is `requests.postAs`, null when absent. */
-    fun sessionAnswered(postAs: String?) { state.value = Known(postAs) }
+    /** The newest session answered: [postAs] is `requests.postAs` and [photo] `requests.postAsPhoto`, null when absent. */
+    fun sessionAnswered(postAs: String?, photo: String? = null) { state.value = Known(postAs, photo.takeIf { postAs != null }) }
 
     /**
      * What the form's Post button does: [send] with whether the name is left off ([on] is the
@@ -254,6 +586,8 @@ internal data class RequestAuthor(
     val name: String? = null,
     val team: Boolean = false,
     val you: Boolean = false,
+    /** Their public picture, an https address. Null when they have none, and always for the team. */
+    val photoUrl: String? = null,
 ) {
     /** "You", the team's name (the app's when the server sent none), the user's name, or "Anonymous". */
     fun displayName(appName: String): String = when {
@@ -263,12 +597,17 @@ internal data class RequestAuthor(
         else -> L10n.text("anonymous")
     }
 
-    fun json(): JSONObject = JSONObject().putOpt("name", name).put("team", team).put("you", you)
+    fun json(): JSONObject = JSONObject().putOpt("name", name).put("team", team).put("you", you).putOpt("photoUrl", photoUrl)
 
     companion object {
         fun parse(value: Any?): RequestAuthor {
             val o = value as? JSONObject ?: return RequestAuthor()
-            return RequestAuthor(o.string("name")?.trim()?.takeIf { it.isNotEmpty() }, o.bool("team"), o.bool("you"))
+            val name = o.string("name")?.trim()?.takeIf { it.isNotEmpty() }
+            val team = o.bool("team")
+            // The team's posts keep their badge and no picture, and so does a post without a name
+            // (an anonymous one), whatever came with them.
+            val photo = if (team || name == null) null else PublicProfile.https(o.opt("photoUrl"))
+            return RequestAuthor(name, team, o.bool("you"), photo)
         }
     }
 }

@@ -31,6 +31,8 @@ export declare class HailbellNativeModule extends NativeModule<NativeEvents> {
   identify(userId: string | null, name: string | null, email: string | null, identityToken: string | null): void;
   identifyWithFirebase(name: string | null, email: string | null): void;
   provideFirebaseToken(requestId: string, token: string | null): void;
+  /** The public name and picture for the Requests board. Null clears that field. */
+  setProfile(name: string | null, photoUrl: string | null): void;
   setMetadata(metadata: Record<string, string>): void;
   track(event: string, properties: Record<string, string> | null): void;
   trackScreen(name: string): void;

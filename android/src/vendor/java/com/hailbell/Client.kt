@@ -28,22 +28,15 @@ internal class Client(private val context: Context, val appId: String, val baseU
     // A 20 MB video on a slow connection takes a while.
     private val videoUploads = http.newBuilder().callTimeout(5, TimeUnit.MINUTES).build()
 
-    suspend fun startSession(identity: Identity): Session {
-        val metadata = JSONObject()
-        (deviceMetadata() + identity.metadata).forEach { (k, v) -> metadata.put(k, v) }
-        val body = JSONObject().put("appId", appId).put("anonymousId", installId(context)).put("metadata", metadata)
-            .put("timeZone", TimeZone.getDefault().id)
-        identity.userId?.let { body.put("userId", it) }
-        identity.name?.let { body.put("name", it) }
-        identity.email?.let { body.put("email", it) }
-        identity.identityToken?.let { body.put("identityToken", it) }
-        // A fetch that fails (offline, Firebase busy) must not fall back to the anonymous chat: nothing
-        // would sign them in again until the next launch, so the error fails the session and it is
-        // retried with backoff. No token at all means they signed out: the install's anonymous chat.
-        identity.firebaseIdToken?.let { fetch ->
-            val idToken = try { fetch() } catch (e: Exception) { throw java.io.IOException("Firebase ID token fetch failed", e) }
-            idToken?.let { body.put("firebaseIdToken", it) }
-        }
+    /**
+     * [profile] is the app's public profile for this person, or null when there is nothing to say
+     * about it. [idToken] is the Firebase ID token the app's function gave for this session
+     * ([Sessions.refresh] fetches it first, so this call is the request alone, which ends within
+     * the 20 seconds [http] allows).
+     */
+    suspend fun startSession(identity: Identity, profile: PublicProfile? = null, idToken: String? = null): Session {
+        val body = sessionBody(appId, installId(context), deviceMetadata() + identity.metadata, TimeZone.getDefault().id, identity, profile)
+        idToken?.let { body.put("firebaseIdToken", it) }
         // The caller stores session.token: only the newest of several overlapping sessions may.
         return Session.parse(request("POST", "/v1/session", body, authorized = false))
     }
@@ -173,6 +166,25 @@ internal class Client(private val context: Context, val appId: String, val baseU
 
     companion object {
         private val JSON = "application/json".toMediaType()
+
+        /**
+         * What `POST /v1/session` is sent, but for the Firebase token. `profile` goes only when the
+         * app has set one (then with both fields, null included), so a session from an app that
+         * never calls `setProfile` is the same call an older SDK makes.
+         */
+        fun sessionBody(
+            appId: String, anonymousId: String, metadata: Map<String, String>, timeZone: String, identity: Identity, profile: PublicProfile?,
+        ): JSONObject {
+            val meta = JSONObject()
+            metadata.forEach { (k, v) -> meta.put(k, v) }
+            val body = JSONObject().put("appId", appId).put("anonymousId", anonymousId).put("metadata", meta).put("timeZone", timeZone)
+            identity.userId?.let { body.put("userId", it) }
+            identity.name?.let { body.put("name", it) }
+            identity.email?.let { body.put("email", it) }
+            identity.identityToken?.let { body.put("identityToken", it) }
+            profile?.let { body.put("profile", it.json()) }
+            return body
+        }
 
         /** "<manufacturer> <model>", which the server turns into a readable device name. */
         fun deviceModel(): String = "${Build.MANUFACTURER} ${Build.MODEL}"

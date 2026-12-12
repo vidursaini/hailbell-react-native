@@ -10,6 +10,7 @@ export type {
   OpenHandler,
   OpenOptions,
   PaywallHandler,
+  ProfileOptions,
   PushPayload,
   PushToken,
   Subscription,

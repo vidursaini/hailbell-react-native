@@ -236,7 +236,7 @@ internal fun RequestsHost(
                 }
                 NewRequestSheet(navigator.composing, theme, { navigator.composing = false }) {
                     NewRequestScreen(
-                        store, theme, (postingName as? PostingName.Known)?.name,
+                        store, theme, (postingName as? PostingName.Known)?.name, (postingName as? PostingName.Known)?.photo,
                         onOpen = { id -> navigator.show(navigator.stack.takeWhile { it !is RequestsRoute.Detail } + RequestsRoute.Detail(id)) },
                         onDone = { navigator.composing = false },
                     )

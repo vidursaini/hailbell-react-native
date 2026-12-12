@@ -17,6 +17,7 @@ export function createFakeNative() {
     identify: jest.fn(),
     identifyWithFirebase: jest.fn(),
     provideFirebaseToken: jest.fn(),
+    setProfile: jest.fn(),
     setMetadata: jest.fn(),
     track: jest.fn(),
     trackScreen: jest.fn(),

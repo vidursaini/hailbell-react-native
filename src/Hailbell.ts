@@ -10,6 +10,7 @@ import type {
   IdentifyOptions,
   OpenOptions,
   PaywallHandler,
+  ProfileOptions,
   PushPayload,
   PushToken,
   Subscription,
@@ -133,6 +134,40 @@ export const Hailbell = {
     firebaseToken = null;
     const o = options as IdentifyOptions;
     native.identify(optional(o.userId), optional(o.name), optional(o.email), optional(o.identityToken));
+  },
+
+  /**
+   * Sets the user's public profile: the name and picture other users of your app know them by,
+   * such as a username and an avatar. When the Requests board's Names setting in the dashboard is
+   * "Names and pictures from your app", their requests and comments show this name and picture
+   * instead of their first name, and the new request form says "Shown as Night Owl 42".
+   *
+   *     Hailbell.setProfile({ name: 'Night Owl 42', photoUrl: 'https://cdn.example.com/u/42.jpg' });
+   *
+   * Call it whenever you like: before or after `identify`, at every launch, and for people who are
+   * not signed in. It is kept on the device, and calling it again with the same values does
+   * nothing. A field left out, null or empty is cleared, so `setProfile({})` removes the profile.
+   *
+   * The profile belongs to the person using the app. `reset()` and `deleteData()` forget it on
+   * this device, and so does `identify` when it names a different person than the one signed in
+   * (another `userId`, or a Firebase sign-in replacing a `userId` one or the other way round).
+   * Nothing is sent about it then: the person who left keeps their profile on their account, and
+   * the next person's is left as it was. `identify` again for the same person keeps it, and so
+   * does a sign-in by someone who was not signed in. Call it again after the person changes. Only
+   * `setProfile({})` removes a profile from an account.
+   *
+   * One case the device cannot see: a Firebase or identity-token user replaced by another one
+   * without `reset()` in between. The device never learns their user ids, so the profile stays
+   * and goes to the new person's account until the app calls `setProfile` for them. To avoid
+   * that, call `reset()` at sign-out, and call `setProfile` after `identify` whenever the
+   * signed-in user changes.
+   *
+   * Everyone on the board can see it, so pass only what is already public in your app. The name is
+   * cut to 40 characters, and `photoUrl` must be an `https` address of at most 500 characters;
+   * anything else counts as no picture.
+   */
+  setProfile(profile: ProfileOptions = {}) {
+    getNative()?.setProfile(optional(profile?.name), optional(profile?.photoUrl));
   },
 
   /**

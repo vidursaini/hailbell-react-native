@@ -30,7 +30,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.9.0"
+    const val SDK_VERSION = "1.10.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
@@ -64,8 +64,14 @@ object Hailbell {
     internal var anonymous = AnonymousChoice({ false }, {})
         private set
 
+    /** Who is using the app, their public profile, and the sessions that tell the server (Sessions.kt). */
+    internal val sessions = Sessions { client?.let(::SessionHost) }
+
     /** The name a new request would show, once a session has answered for the person using the app. */
-    internal val postingName = PostingName()
+    internal val postingName: PostingName get() = sessions.postingName
+
+    /** The public name and picture the app gave with [setProfile], as this phone remembers them. */
+    internal val profile: ProfileMemory get() = sessions.profile
     internal var client: Client? = null
         private set
     internal lateinit var context: Context
@@ -73,7 +79,7 @@ object Hailbell {
 
     /** False until [configure]. Calls that read [context] before then must check it. */
     internal val isConfigured: Boolean get() = ::context.isInitialized
-    private var identity = Identity()
+    private val identity: Identity get() = sessions.identity
     private var pushToken: String? = null
     private var placements: List<String> = emptyList()
     private var retryJob: Job? = null
@@ -140,6 +146,11 @@ object Hailbell {
             { prefs.getBoolean(AnonymousChoice.key(appId), false) },
             { prefs.edit().putBoolean(AnonymousChoice.key(appId), it).apply() },
         )
+        // Before the first session is asked for, so it carries the profile. One set before this call wins.
+        sessions.attachProfile(
+            { prefs.getString(PublicProfile.key(appId), null) },
+            { saved -> prefs.edit().apply { if (saved == null) remove(PublicProfile.key(appId)) else putString(PublicProfile.key(appId), saved) }.apply() },
+        )
         requests.attach(appId, this.context.cacheDir)
         requests.api = { client?.let(::ClientRequestsApi) }
         requests.reconnect = ::reconnectNow
@@ -162,10 +173,9 @@ object Hailbell {
         // answers late can show its rows as theirs.
         scope.launch {
             person.identified(identity, userId)
-            val was = identity
-            identity = identity.copy(userId = userId, name = name, email = email, identityToken = identityToken, firebaseIdToken = null)
-            // The same user again (an app that identifies at every start or resume) keeps their name.
-            postingName.identityChanged(was, identity)
+            // The same user again (an app that identifies at every start or resume) keeps their name
+            // and public profile; another user than the one in place takes neither over.
+            sessions.identified(userId, name, email, identityToken)
             // A different user than the saved board's, without reset() in between: empty it as reset() does.
             requests.adopt(userId)
             refreshSession()
@@ -182,12 +192,46 @@ object Hailbell {
     fun identify(name: String? = null, email: String? = null, firebaseIdToken: suspend () -> String?) {
         scope.launch {
             person.identifiedWithFirebase(identity)
-            identity = identity.copy(userId = null, identityToken = null, name = name, email = email, firebaseIdToken = firebaseIdToken)
-            // Only the server learns who the token is for: the name waits for the session's answer.
-            postingName.forget()
+            sessions.identifiedWithFirebase(name, email, firebaseIdToken)
             // Only the server learns who the token is for, so this may be another person: the board
             // (votes, "mine", hidden authors) is emptied and loads again with their session.
             requests.adoptAnyone()
+            refreshSession()
+        }
+    }
+
+    /**
+     * The person's public name and picture in your app, such as a username and an avatar. A Requests
+     * board set to "Names and pictures from your app" in the dashboard shows them on that person's
+     * requests and comments, in place of their first name; people without a profile show their first
+     * name and no picture. The form's "Post anonymously" switch still leaves both off.
+     *
+     * Call it whenever you know them: before or after [configure] and [identify], for people who
+     * are not signed in too, and at every launch if that is simplest (the same values again do
+     * nothing). Null clears that field, and both null tells Hailbell this person has no profile
+     * any more. [photoUrl] must be an `https` address of at most 500 characters on a public host
+     * name; anything else counts as no picture, and logcat says why. The profile is remembered on
+     * the phone together with who it was set for: [reset], [deleteData] and [identify] as another
+     * user than that person (also the first [identify] after a relaunch) forget it without
+     * touching what Hailbell holds for either person, so call this after those, for the next
+     * person. Signing in (an [identify] when nobody was identified) keeps it.
+     *
+     * One case the phone cannot see: a Firebase user, or one named only by an identity token the
+     * phone can't read, replaced by another one without [reset] in between. The phone never
+     * learns who they are, so the profile stays and goes to the new person's account until you
+     * call this for them. So call [reset] at sign-out, and call this after [identify] whenever
+     * the signed-in user changes.
+     *
+     * Everyone on the board can see it, so pass only what is already public in your app.
+     */
+    @JvmStatic
+    fun setProfile(name: String?, photoUrl: String?) {
+        if (!photoUrl.isNullOrBlank()) PublicProfile.photoProblem(photoUrl)?.let { why ->
+            android.util.Log.w("Hailbell", "setProfile: no picture is shown for this photoUrl, because $why")
+        }
+        scope.launch {
+            // The name their next request would show changes with it: Post waits for the session's answer.
+            if (!sessions.setProfile(PublicProfile.clean(name, photoUrl)) || !isConfigured) return@launch
             refreshSession()
         }
     }
@@ -196,7 +240,7 @@ object Hailbell {
     @JvmStatic
     fun setMetadata(metadata: Map<String, String>) {
         scope.launch {
-            identity = identity.copy(metadata = identity.metadata + metadata)
+            sessions.addMetadata(metadata)
             refreshSession()
         }
     }
@@ -210,9 +254,8 @@ object Hailbell {
             // signed in, here or (by the saved board) when the app last ran.
             val was = identity
             requests.owned { owned -> person.signedOut(was, owned) }
-            identity = Identity()
-            // Nobody was signed in and nobody is: the same person, and their name (none) stands.
-            postingName.identityChanged(was, identity)
+            // Their public name and picture go with them: forgotten here, and nothing is sent about them.
+            sessions.reset()
             chat.reset()
             requests.reset()
             refreshSession()
@@ -230,8 +273,7 @@ object Hailbell {
         // Forget who they were too. Otherwise the next session signs the same person straight back in
         // and recreates the contact, name and email that were just deleted.
         withContext(Dispatchers.Main.immediate) {
-            identity = Identity(metadata = identity.metadata)
-            postingName.forget()
+            sessions.deleted()
             chat.reset()
             requests.reset()
             person.deleted()
@@ -306,7 +348,7 @@ object Hailbell {
      * session that would say could not be had.
      */
     internal suspend fun postWhenNameKnown(on: () -> Boolean, send: (anonymous: Boolean) -> Unit): Boolean =
-        postingName.post(on, { sessionSettled }, ::reconnectNow, sessionAnswers, send)
+        postingName.post(on, { sessionSettled }, ::reconnectNow, sessions.answers, send)
 
     /** Takes the server's answer about Requests and saves it for the next launch. */
     internal fun applyRequests(config: RequestsConfig?, appId: String) {
@@ -393,70 +435,57 @@ object Hailbell {
 
     // internal
 
-    private val sessionGeneration = java.util.concurrent.atomic.AtomicInteger()
-
-    /** The newest session that has answered (it started, or it failed). Read on the main thread. */
-    private var answeredGeneration = 0
-
     /**
      * Configured, and no session is on its way: the newest one has answered. A tapped push about a
      * request waits for this, so it opens for the person who is signed in now (PushTaps.kt).
      */
-    internal val sessionSettled: Boolean
-        get() = isConfigured && answeredGeneration != 0 && answeredGeneration == sessionGeneration.get()
-
-    /** Goes up each time the newest session answers, for whoever waits on one ([postWhenNameKnown]). */
-    private val sessionAnswers = MutableStateFlow(0)
-
-    private fun sessionAnswered(generation: Int) {
-        answeredGeneration = generation
-        sessionAnswers.value++
-        PushTaps.requests.changed()
-    }
+    internal val sessionSettled: Boolean get() = isConfigured && sessions.settled
 
     internal fun setUnread(count: Int) { _unreadCount.value = count }
 
     /** Runs on the main thread, where the chat and the Requests board keep their data. */
-    internal suspend fun refreshSession(): Unit = withContext(Dispatchers.Main.immediate) {
-        val client = client ?: return@withContext
-        // configure, setMetadata and identify each start a session, often in the same instant at launch.
-        // Only the newest may win: an older anonymous session finishing last would send the signed-in
-        // person's messages to the install's anonymous chat.
-        val generation = sessionGeneration.incrementAndGet()
-        // The board notes which session this is: one asked for before it was emptied for another
-        // person can't lift its hold, whatever order the answers come in.
-        val boardSession = requests.sessionStarting()
-        PushTaps.requests.sessionAsked()
-        try {
-            val session = client.startSession(identity)
-            if (generation != sessionGeneration.get()) return@withContext
+    internal suspend fun refreshSession(): Unit = withContext(Dispatchers.Main.immediate) { sessions.refresh() }
+
+    /** What a session does to the app around it; the rules are in [Sessions]. */
+    private class SessionHost(private val client: Client) : Sessions.Host {
+        override fun asked(): Int {
+            val board = requests.sessionStarting()
+            PushTaps.requests.sessionAsked()
+            return board
+        }
+
+        override suspend fun start(identity: Identity, profile: PublicProfile?, idToken: String?): Session =
+            client.startSession(identity, profile, idToken)
+
+        override fun started(session: Session, identity: Identity, board: Int) {
             client.token = session.token
             _unreadCount.value = session.unread
             // A screen that is already up keeps the plan it opened with; this applies from the next open.
             applyRequests(session.requests, client.appId)
-            // The name this person's requests show (or that they show none), known from here on.
-            postingName.sessionAnswered(session.requests?.postAs)
             chat.sessionStarted(session)
-            requests.sessionStarted(boardSession)
+            requests.sessionStarted(board)
             // Before a waiting tap goes on: another Firebase user than the last session's drops it.
             person.sessionServed(identity, session.conversationId)
-            sessionAnswered(generation)
+        }
+
+        override fun failed(error: Exception, board: Int) {
+            // The one place a session failure shows up in logcat, for example a 401 for a Firebase
+            // token from the wrong project.
+            android.util.Log.w("Hailbell", "Session failed: ${(error as? ApiError)?.status ?: error.javaClass.simpleName} ${error.message}", error.cause)
+            chat.failed(error)
+            requests.sessionFailed(board)
+            scheduleRetry(error)
+        }
+
+        override fun answered() = PushTaps.requests.changed()
+
+        override suspend fun served() {
             pushToken?.let { token ->
                 runCatching { client.registerPush(token) }
                 HailbellPush.subscribe(token)
             }
             if (placements.isNotEmpty()) runCatching { client.reportPlacements(placements) }
             retryDelay = 2
-        } catch (e: Exception) {
-            if (generation != sessionGeneration.get()) return@withContext
-            // The one place a session failure shows up in logcat, for example a 401 for a Firebase
-            // token from the wrong project.
-            android.util.Log.w("Hailbell", "Session failed: ${(e as? ApiError)?.status ?: e.javaClass.simpleName} ${e.message}", e.cause)
-            chat.failed(e)
-            requests.sessionFailed(boardSession)
-            scheduleRetry(e)
-            // A waiting tap goes on with the saved copy of the board's setting.
-            sessionAnswered(generation)
         }
     }
 

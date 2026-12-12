@@ -39,6 +39,17 @@ export interface FirebaseIdentifyOptions {
   firebaseIdToken: () => Promise<string | null | undefined> | string | null | undefined;
 }
 
+/**
+ * The user's public profile for the Requests board: the name and picture other users of your app
+ * know them by. A field left out, null or empty is cleared.
+ */
+export interface ProfileOptions {
+  /** Such as a username: "Night Owl 42". Cut to 40 characters. */
+  name?: string | null;
+  /** An `https` address of at most 500 characters. Anything else counts as no picture. */
+  photoUrl?: string | null;
+}
+
 /** A value for metadata, signal properties and tags. Numbers and booleans are sent as text. */
 export type Value = string | number | boolean;
 

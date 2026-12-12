@@ -331,7 +331,8 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-final class Client {
+/// Not final: a test stands in for the server by overriding `request`.
+class Client {
     let appId: String
     let baseURL: URL
     /// "native", "flutter" or "react-native" (`Hailbell.framework` when the SDK was configured).
@@ -344,7 +345,18 @@ final class Client {
         self.framework = framework
     }
 
-    func startSession(identity: Identity) async throws -> Session {
+    /// Sends what `sessionBody` built. The two are separate steps so that the caller can count a
+    /// session as "with the server" only for this request, which times out, and not while
+    /// `sessionBody` waits for the app's Firebase token closure, which may never return.
+    func startSession(body: [String: Any]) async throws -> Session {
+        // The caller stores session.token: only the newest of several overlapping sessions may.
+        return try await request("POST", "/v1/session", body: body, authorized: false)
+    }
+
+    /// What a session sends. `profile` is the public profile the app set (`Hailbell.setProfile`):
+    /// left out when there is nothing to say, so the server keeps what it has, and sent with both
+    /// fields (text or null) when there is, so the server replaces both.
+    func sessionBody(identity: Identity, profile: PublicProfile? = nil) async throws -> [String: Any] {
         var body: [String: Any] = ["appId": appId, "anonymousId": Self.installId, "metadata": deviceMetadata.merging(identity.metadata) { _, new in new }, "timeZone": TimeZone.current.identifier]
         if let v = identity.userId { body["userId"] = v }
         if let v = identity.name { body["name"] = v }
@@ -354,8 +366,8 @@ final class Client {
         // would sign them in again until the next launch, so the error fails the session and it is
         // retried with backoff. No token at all means they signed out: the install's anonymous chat.
         if let fetch = identity.firebaseIdToken, let v = try await fetch() { body["firebaseIdToken"] = v }
-        // The caller stores session.token: only the newest of several overlapping sessions may.
-        return try await request("POST", "/v1/session", body: body, authorized: false)
+        if let profile { body["profile"] = profile.body }
+        return body
     }
 
     struct Page: Decodable {

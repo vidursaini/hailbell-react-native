@@ -36,7 +36,8 @@ Hailbell.open();
 | `Hailbell.reportBug()` | Opens the bug report screen, for a "Report a problem" button. |
 | `Hailbell.log(line)` | 1.1.0. Keeps a line for the next bug report. The last 50 stay in memory on the phone. |
 | `Hailbell.logRequest(method, url, status)` | 1.1.0. Records a failed request (status 400 or more, or no answer). A bug report carries the last 10: method, address, status and time, never bodies or headers. |
-| `Hailbell.reset()` | On sign-out: clears the identity and the cached chat. |
+| `Hailbell.setProfile({ name, photoUrl })` | 1.7.0. The user's public name and picture, for a Requests board set to *Names and pictures from your app*. See [Usernames and profile pictures](#usernames-and-profile-pictures-170). |
+| `Hailbell.reset()` | On sign-out: clears the identity, the public profile and the cached chat. |
 | `await Hailbell.deleteData()` | Deletes the user's chat, images and details from Hailbell. Rejects if the server can't be reached. |
 | `Hailbell.teamPhoto` | Deprecated: set the photo in the dashboard. A bundled photo shows only until the chat hears from Hailbell, and never once the dashboard signs replies as the team, turns photos off or sets a photo for this app. |
 | `Hailbell.darkMode` | `true` or `false` fixes the look of Hailbell's screens. `null` (default): from 1.6.0 the dashboard's chat design decides when it says Always light or Always dark, otherwise the native screen that opens Hailbell. |
@@ -61,6 +62,22 @@ If the dashboard has that screen off, the one that is on opens instead. A tapped
 A tapped push about a request (your team commented or changed its status, someone replied, a request the user voted for was completed) opens the board on that request, on iOS and Android, from 1.5.0 (native SDK 1.8.0). The package does it for the notifications it handles (its notification delegate on iOS, the SDK's own notification on Android), and so does `Hailbell.handleNotification(payload)` for a tap your push library reports. It needs no code: `HailbellPush.onOpen` is not called for these while the board is on. After a cold start it waits for JS to `configure` and `identify` and for the session, a few seconds at most, so it opens for the person who is signed in. If the request is gone the board's list opens. If the app's board is off the push is treated like a campaign push: on iOS `HailbellPush.onOpen` gets it, and on Android, where the SDK opens campaign pushes itself, its link opens, or the app. Calling `Hailbell.reset()` at startup while nobody is signed in doesn't cancel the tap; a sign-out or another user does.
 
 Not in this release: a component that places the board inside your own screen, for example as a tab. The board opens over the app, full screen, with its own close button. Native apps can embed it (`HailbellRequestsView` in SwiftUI, `HailbellRequests` in Compose).
+
+### Usernames and profile pictures (1.7.0)
+
+If people have a public name and a picture in your app, such as "Night Owl 42" with an avatar, the board can show those instead of a first name. Pick **Names and pictures from your app** under *Names on posts* in the board's settings in the dashboard, and tell Hailbell who the person is (native SDK 1.10.0):
+
+```ts
+Hailbell.setProfile({ name: 'Night Owl 42', photoUrl: 'https://cdn.example.com/avatars/42.png' });
+```
+
+- **What to pass.** The name other users know them by (up to 40 characters) and the address of their picture. The picture must be a public `https` address of at most 500 characters; anything else counts as no picture. The device loads it straight from that address, and Hailbell never fetches or stores it. Everyone on the board can see both, so pass only what is already public in your app.
+- **When to call it.** Whenever you know them: before or after `identify`, at every launch, signed in or not. It is kept on the device, and the same values again do nothing. A field left out, `null` or empty is cleared, and `Hailbell.setProfile({})` removes the profile.
+- **What shows.** A round picture before the name on their requests and comments, and "Shown as Night Owl 42" with the picture in the new-request form. Someone without a profile shows their first name (Emma), and a picture that fails to load leaves the name alone. A username made up only of your app's name and words like admin, support or team is not shown: that person shows their first name instead.
+- **Post anonymously still works.** The switch in the new-request form hides both the name and the picture on that request and on its author's comments under it.
+- **Two rules.** Call `Hailbell.reset()` at sign-out, and call `setProfile` after `identify` whenever the signed-in user changes. `reset()`, `deleteData()` and an `identify` for a different person forget the profile on the device and send nothing, so what Hailbell holds changes only when you call `setProfile` with the next person's name and picture. If your app signs users in with a plain user id (no identity token or Firebase), Hailbell knows one person per install: when the user id changes and you set no profile for the new person, Hailbell takes the last person's name and picture off.
+
+A request or comment keeps the name and picture it was posted with. Users on an older version of your app see first names and no pictures.
 
 ## Light or dark, gradient and haptics
 

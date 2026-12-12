@@ -38,21 +38,26 @@ struct RequestsConfig: Codable, Equatable {
     let mode: Mode
     /// The owner's word for "Requests", used in titles and the search field.
     let label: String?
-    /// "anonymous" or "first": how the server names users. The server applies it; kept for reference.
+    /// "anonymous", "first" or "profile" (the dashboard's "Names and pictures from your app": the
+    /// public name and picture the app set, see `Hailbell.setProfile`): how the server names users. The server applies it; kept for
+    /// reference, so a value added later reads like any other.
     let names: String?
-    /// The first name a request from this person would show, on a board that shows names. Nil when
-    /// the board is anonymous, the person has no name, or the server predates the choice: the new
-    /// request form then has no "Post anonymously" switch.
+    /// The name a request from this person would show, on a board that shows names: their first
+    /// name, or their public name. Nil when the board is anonymous, the person has no name, or the
+    /// server predates the choice: the new request form then has no "Post anonymously" switch.
     var postAs: String?
+    /// The picture that request would show beside the name (an https address), or nil for none.
+    var postAsPhoto: String?
 
-    init(mode: Mode, label: String? = nil, names: String? = nil, postAs: String? = nil) {
+    init(mode: Mode, label: String? = nil, names: String? = nil, postAs: String? = nil, postAsPhoto: String? = nil) {
         self.mode = mode
         self.label = label
         self.names = names
         self.postAs = postAs
+        self.postAsPhoto = postAsPhoto
     }
 
-    private enum CodingKeys: String, CodingKey { case mode, label, names, postAs }
+    private enum CodingKeys: String, CodingKey { case mode, label, names, postAs, postAsPhoto }
 
     /// Only `mode` must be one this SDK knows. Anything else wrong with the field is dropped.
     init(from decoder: Decoder) throws {
@@ -63,10 +68,12 @@ struct RequestsConfig: Codable, Equatable {
         names = (try? c.decodeIfPresent(String.self, forKey: .names)) ?? nil
         let name = ((try? c.decodeIfPresent(String.self, forKey: .postAs)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
         postAs = name?.isEmpty == false ? name : nil
+        // A picture goes with a name: without one there is no "Shown as" line to put it on.
+        postAsPhoto = postAs == nil ? nil : PublicPhoto.https((try? c.decodeIfPresent(String.self, forKey: .postAsPhoto)) ?? nil)
     }
 
-    /// The copy kept on the phone leaves the name out: it is the person's, and the next launch may
-    /// be someone else's. The session says it again each time.
+    /// The copy kept on the phone leaves the name and picture out: they are the person's, and the
+    /// next launch may be someone else's. The session says them again each time.
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(mode, forKey: .mode)
@@ -78,6 +85,7 @@ struct RequestsConfig: Codable, Equatable {
     var withoutName: RequestsConfig {
         var copy = self
         copy.postAs = nil
+        copy.postAsPhoto = nil
         return copy
     }
 
@@ -190,11 +198,15 @@ enum RequestStatus: String, Codable, CaseIterable {
 struct RequestAuthor: Codable, Equatable {
     /// Nil shows "Anonymous".
     var name: String?
+    /// Their public picture (an https address), on a board whose Names setting is "Names and
+    /// pictures from your app". Nil for none, and always for an anonymous post.
+    var photoUrl: String?
     var team: Bool
     var you: Bool
 
-    init(name: String? = nil, team: Bool = false, you: Bool = false) {
+    init(name: String? = nil, photoUrl: String? = nil, team: Bool = false, you: Bool = false) {
         self.name = name
+        self.photoUrl = photoUrl
         self.team = team
         self.you = you
     }
@@ -203,6 +215,8 @@ struct RequestAuthor: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let raw = ((try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
         name = raw?.isEmpty == false ? raw : nil
+        // Absent, null, the wrong kind or not https: no picture, and the post still reads.
+        photoUrl = PublicPhoto.https((try? c.decodeIfPresent(String.self, forKey: .photoUrl)) ?? nil)
         team = ((try? c.decodeIfPresent(Bool.self, forKey: .team)) ?? nil) ?? false
         you = ((try? c.decodeIfPresent(Bool.self, forKey: .you)) ?? nil) ?? false
     }
@@ -214,6 +228,9 @@ struct RequestAuthor: Codable, Equatable {
         if team, !appName.isEmpty { return appName }
         return L10n.text("anonymous")
     }
+
+    /// The picture to draw before the name. The team's posts keep their badge and no picture.
+    var photo: String? { team ? nil : photoUrl }
 }
 
 struct FeatureRequest: Codable, Equatable, Identifiable {

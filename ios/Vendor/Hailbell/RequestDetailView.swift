@@ -50,7 +50,11 @@ struct RequestDetailView: View {
                 .padding(.bottom, 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await store.loadDetail(id) }
+            .refreshable {
+                // Pulled down to refresh: pictures that did not load get another try too.
+                PhotoLoader.shared.retry()
+                await store.loadDetail(id)
+            }
             .onChange(of: state.comments.count) { _ in
                 // A comment I just sent: bring it into view.
                 guard sending || composing else { return }
@@ -140,6 +144,7 @@ struct RequestDetailView: View {
     /// Who wrote it and how long ago, in one quiet line.
     private func byline(_ author: RequestAuthor, date: Date, _ theme: ChatTheme) -> some View {
         HStack(spacing: 6) {
+            AuthorPhoto(url: author.photo, theme: theme)
             Text(verbatim: author.displayName(appName: chat.appName)).lineLimit(1)
             if author.team { TeamBadge(theme: theme) }
             Text(verbatim: "·").accessibilityHidden(true)
@@ -210,6 +215,7 @@ struct RequestDetailView: View {
     private func commentRow(_ c: RequestComment, _ theme: ChatTheme) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
+                AuthorPhoto(url: c.author.photo, theme: theme).centredOnText(.subheadline)
                 Text(verbatim: c.author.displayName(appName: chat.appName))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)

@@ -169,7 +169,7 @@ internal fun RequestDetailScreen(id: String, store: RequestsStore, chat: ChatMod
                 onRefresh = {
                     scope.launch {
                         refreshing = true
-                        store.loadDetail(id)
+                        store.refreshDetail(id)
                         refreshing = false
                     }
                 },
@@ -250,6 +250,7 @@ private fun Byline(author: RequestAuthor, createdAt: Double, appName: String, th
         Modifier.semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        AuthorPhoto(author.photoUrl, theme)
         Text(author.displayName(appName), style = ChatType.footnote, color = theme.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         if (author.team) TeamBadge(theme)
         Text("·", style = ChatType.footnote, color = theme.secondary, modifier = Modifier.clearAndSetSemantics {})
@@ -322,6 +323,7 @@ private fun CommentRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // The name and badge take what the time and the menu leave, so those two sit at the end.
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AuthorPhoto(c.author.photoUrl, theme)
                 Text(
                     c.author.displayName(appName), style = ChatType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.primary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),

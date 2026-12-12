@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -149,6 +150,34 @@ internal fun TeamBadge(theme: ChatTheme) {
     Text(
         L10n.text("team"), style = ChatType.caption2.copy(fontWeight = FontWeight.Bold), color = theme.accent, maxLines = 1,
         modifier = Modifier.clip(CircleShape).background(theme.accent.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+/** The picture's size beside a name. The iOS SDK draws the same. */
+internal val AUTHOR_PHOTO = 22.dp
+
+/**
+ * A person's public picture, round, before their name. Nothing at all without an address, and
+ * nothing again once it fails to load, so those posts look as they did before pictures. While it
+ * loads the circle is already there, so the name never moves when the picture arrives. It is
+ * loaded with Hailbell's own loader ([Photos]), at the size it is drawn.
+ */
+@Composable
+internal fun AuthorPhoto(url: String?, theme: ChatTheme, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = AUTHOR_PHOTO) {
+    url ?: return
+    // After a refresh forgot the failures, a row on screen tries again.
+    val forgotten by FailedPhotos.forgotten.collectAsState()
+    var failed by androidx.compose.runtime.remember(url, forgotten) { androidx.compose.runtime.mutableStateOf(FailedPhotos.has(url)) }
+    if (failed) return
+    coil.compose.AsyncImage(
+        url, null, Photos.loader(androidx.compose.ui.platform.LocalContext.current),
+        modifier.size(size).clip(CircleShape).background(theme.hairline).border(0.5.dp, theme.hairline, CircleShape),
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        onError = {
+            // Hidden in this row either way; remembered only when the server said there is none.
+            FailedPhotos.failed(url, it.result.throwable)
+            failed = true
+        },
     )
 }
 

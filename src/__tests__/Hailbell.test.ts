@@ -300,6 +300,34 @@ describe('push opens from the native notification delegate', () => {
   });
 });
 
+describe('setProfile', () => {
+  it('passes the public name and picture to the native SDK', () => {
+    api.Hailbell.setProfile({ name: 'Night Owl 42', photoUrl: 'https://cdn.example.com/u/42.jpg' });
+    expect(native.setProfile.mock.calls).toEqual([['Night Owl 42', 'https://cdn.example.com/u/42.jpg']]);
+  });
+
+  it('clears a field that is left out, null or empty', () => {
+    api.Hailbell.setProfile({ name: 'Night Owl 42' });
+    api.Hailbell.setProfile({ name: null, photoUrl: 'https://cdn.example.com/u/42.jpg' });
+    api.Hailbell.setProfile({ name: '', photoUrl: undefined });
+    api.Hailbell.setProfile({});
+    api.Hailbell.setProfile();
+    expect(native.setProfile.mock.calls).toEqual([
+      ['Night Owl 42', null],
+      [null, 'https://cdn.example.com/u/42.jpg'],
+      [null, null],
+      [null, null],
+      [null, null],
+    ]);
+  });
+
+  it('works before identify and for people who are not signed in', () => {
+    api.Hailbell.setProfile({ name: 'Night Owl 42' });
+    expect(native.identify).not.toHaveBeenCalled();
+    expect(native.setProfile).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('deleteData', () => {
   it('resolves when the server deleted the data', async () => {
     await expect(api.Hailbell.deleteData()).resolves.toBeUndefined();

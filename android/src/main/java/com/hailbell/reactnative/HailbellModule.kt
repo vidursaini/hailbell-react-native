@@ -116,6 +116,11 @@ class HailbellModule : Module() {
       onMain { Hailbell.setMetadata(metadata) }
     }
 
+    // The person's public name and picture for the Requests board. Null clears that field.
+    Function("setProfile") { name: String?, photoUrl: String? ->
+      onMain { Hailbell.setProfile(name, photoUrl) }
+    }
+
     Function("track") { event: String, properties: Map<String, String>? ->
       onMain { Hailbell.track(event, properties ?: emptyMap()) }
     }

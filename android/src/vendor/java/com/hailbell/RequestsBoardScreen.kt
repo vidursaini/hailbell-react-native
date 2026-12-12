@@ -153,7 +153,7 @@ internal fun RequestsBoard(
                 onRefresh = {
                     scope.launch {
                         refreshing = true
-                        store.load(key)
+                        store.refresh(key)
                         refreshing = false
                     }
                 },

@@ -6,9 +6,11 @@ import SwiftUI
 struct NewRequestView: View {
     @ObservedObject var store: RequestsStore
     @ObservedObject var chat: ChatModel
-    /// The first name this request would show. Nil hides the "Post anonymously" switch: the board
+    /// The name this request would show. Nil hides the "Post anonymously" switch: the board
     /// shows no names, or this person has none.
     var postAs: String?
+    /// The picture it would show before that name, or nil for none.
+    var postAsPhoto: String?
     /// The same name, asked for as the request is posted. It waits while the name is not known
     /// yet (the session for whoever is here has not answered), so a post never goes without it.
     var postName: (() async throws -> String?)?
@@ -31,11 +33,12 @@ struct NewRequestView: View {
 
     private enum Field { case title, details }
 
-    init(store: RequestsStore, chat: ChatModel, postAs: String? = nil, postName: (() async throws -> String?)? = nil,
-         onOpen: @escaping (String) -> Void = { _ in }) {
+    init(store: RequestsStore, chat: ChatModel, postAs: String? = nil, postAsPhoto: String? = nil,
+         postName: (() async throws -> String?)? = nil, onOpen: @escaping (String) -> Void = { _ in }) {
         self.store = store
         self.chat = chat
         self.postAs = postAs
+        self.postAsPhoto = postAsPhoto
         self.postName = postName
         self.onOpen = onOpen
         _anonymous = State(initialValue: store.postAnonymously)
@@ -140,11 +143,16 @@ struct NewRequestView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            Text(anonymous ? L10n.text("postNameHidden") : L10n.text("postShownAs", ["name": name]))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
+            HStack(spacing: 6) {
+                // The picture goes with the name: hidden with it when the switch is on.
+                if !anonymous { AuthorPhoto(url: postAsPhoto, theme: theme) }
+                Text(anonymous ? L10n.text("postNameHidden") : L10n.text("postShownAs", ["name": name]))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 16)
+            .accessibilityElement(children: .combine)
         }
     }
 
