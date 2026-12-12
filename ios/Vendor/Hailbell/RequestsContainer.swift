@@ -25,18 +25,6 @@ public struct HailbellRequestsView: View {
     }
 }
 
-extension View {
-    /// The chat's fixed light or dark look, when the app set `Hailbell.darkMode`.
-    @ViewBuilder
-    func hailbellColorScheme() -> some View {
-        if let dark = Hailbell.darkMode {
-            environment(\.colorScheme, dark ? .dark : .light)
-        } else {
-            self
-        }
-    }
-}
-
 /// What `Hailbell.open` presents when Requests is on: a NavigationStack of its own around the board
 /// or the chat, whichever the plan puts first, with a close button.
 struct RequestsContainer: View {
@@ -45,6 +33,8 @@ struct RequestsContainer: View {
     let close: () -> Void
 
     @State private var boardShown = false
+    /// The board is being taken down by `open`, not by the back button: no tap for that.
+    @State private var quietPop = false
     private let hailbell = Hailbell.shared
 
     var body: some View {
@@ -55,7 +45,7 @@ struct RequestsContainer: View {
                               chatButton: launch.chatButton, initialRequestId: launch.requestId, navigator: navigator)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button(action: close) { Image(systemName: "xmark").fontWeight(.semibold) }
+                            Button { Haptics.tap(); close() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
                                 .accessibilityLabel(L10n.text("closeRequests"))
                         }
                     }
@@ -63,7 +53,7 @@ struct RequestsContainer: View {
                 // The chat keeps its own header and close button; its Requests button pushes the board,
                 // which has no chat button since the chat is one step back.
                 ChatView(model: hailbell.chat,
-                         chrome: ChatChrome(onRequests: launch.requestsButton ? { boardShown = true } : nil,
+                         chrome: ChatChrome(onRequests: launch.requestsButton ? { Haptics.tap(); boardShown = true } : nil,
                                             requestsLabel: launch.label, teamIntro: true))
                     .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(isPresented: $boardShown) {
@@ -71,7 +61,15 @@ struct RequestsContainer: View {
                                       chatButton: false, navigator: navigator)
                     }
                     .onReceive(navigator.$showBoard.dropFirst()) { _ in boardShown = true }
-                    .onReceive(navigator.$popToRoot.dropFirst()) { _ in boardShown = false }
+                    .onReceive(navigator.$popToRoot.dropFirst()) { _ in
+                        if boardShown { quietPop = true }
+                        boardShown = false
+                    }
+                    // Back from the board to the chat, by the bar's button or a swipe.
+                    .onChange(of: boardShown) { shown in
+                        guard !shown else { return }
+                        if quietPop { quietPop = false } else { Haptics.tap() }
+                    }
                     .onReceive(navigator.$pending) { wanted in
                         // A request to show: it lives on the board, so the board goes up first.
                         if case .detail = wanted, !boardShown { boardShown = true }
@@ -83,7 +81,7 @@ struct RequestsContainer: View {
 }
 
 /// Hosts the container and notes when it has gone, so the next `open` presents a new one.
-final class BoardHostingController: UIHostingController<RequestsContainer> {
+final class BoardHostingController: LookHostingController<RequestsContainer> {
     /// The plan it opened with. It keeps it for as long as it is up.
     private(set) var launch = RequestsLaunch.resolve(config: nil)
     private(set) var navigator = RequestsNavigator()

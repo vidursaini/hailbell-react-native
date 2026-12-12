@@ -185,7 +185,7 @@ internal fun RequestsBoard(
                                     // The next page failed: a retry, instead of a spinner nothing is behind.
                                     Text(
                                         L10n.text("retry"), style = ChatType.subheadline.copy(fontWeight = FontWeight.Medium), color = theme.accent,
-                                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { store.retryMore(key) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = tapped { store.retryMore(key) }).padding(horizontal = 12.dp, vertical = 6.dp),
                                     )
                                 } else {
                                     CircularProgressIndicator(Modifier.size(22.dp), color = theme.secondary, strokeWidth = 2.dp)
@@ -238,7 +238,7 @@ private fun Controls(
                 if (search.isNotEmpty()) {
                     Icon(
                         Icons.Filled.Cancel, L10n.text("cancel"), tint = theme.secondary,
-                        modifier = Modifier.size(28.dp).clip(CircleShape).clickable { onSearch("") }.padding(4.dp),
+                        modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = tapped { onSearch("") }).padding(4.dp),
                     )
                 }
             }
@@ -269,7 +269,9 @@ private fun Tabs(tab: RequestsTab, onTab: (RequestsTab) -> Unit, counts: Request
             Box(
                 Modifier.weight(1f)
                     .then(if (on) Modifier.shadow(if (theme.dark) 0.dp else 2.dp, shape).background(if (theme.dark) Color(0xFF636366) else Color.White, shape) else Modifier)
-                    .clip(shape).clickable(role = Role.Tab) { onTab(t) }
+                    .clip(shape)
+                    // The tab that is already showing does nothing, so it is not felt either.
+                    .clickable(role = Role.Tab, onClick = if (on) ({}) else tapped { onTab(t) })
                     .defaultMinSize(minHeight = 32.dp).padding(horizontal = 6.dp, vertical = 5.dp).semantics { selected = on },
                 Alignment.Center,
             ) {
@@ -288,7 +290,7 @@ private fun SortMenu(sort: RequestsSort, onSort: (RequestsSort) -> Unit, theme: 
     val current = L10n.text(sort.labelKey)
     Box {
         Row(
-            Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.DropdownList) { open = true }.padding(horizontal = 4.dp, vertical = 6.dp)
+            Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.DropdownList, onClick = tapped { open = true }).padding(horizontal = 4.dp, vertical = 6.dp)
                 .clearAndSetSemantics { contentDescription = L10n.text("sortBy"); stateDescription = current },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -299,7 +301,7 @@ private fun SortMenu(sort: RequestsSort, onSort: (RequestsSort) -> Unit, theme: 
             for (s in RequestsSort.entries) {
                 DropdownMenuItem(
                     text = { Text(L10n.text(s.labelKey), style = ChatType.body, fontWeight = if (s == sort) FontWeight.SemiBold else FontWeight.Normal) },
-                    onClick = { open = false; onSort(s) },
+                    onClick = tapped { open = false; onSort(s) },
                     modifier = Modifier.semantics { selected = s == sort },
                 )
             }
@@ -349,7 +351,7 @@ private fun RequestRow(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.weight(1f)) {
             Column(
-                Modifier.fillMaxWidth().combinedClickable(onClick = open, onLongClick = { menu = true }, onLongClickLabel = L10n.text("more"))
+                Modifier.fillMaxWidth().combinedClickable(onClick = tapped(onClick = open), onLongClick = { menu = true }, onLongClickLabel = L10n.text("more"))
                     .padding(start = 16.dp, top = 14.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -390,7 +392,7 @@ private fun ChatFab(theme: ChatTheme, onChat: () -> Unit, modifier: Modifier) {
     Box(modifier.padding(end = 20.dp, bottom = 16.dp)) {
         Box(
             Modifier.shadow(8.dp, CircleShape).size(56.dp).clip(CircleShape).background(theme.accent)
-                .clickable(role = Role.Button, onClick = onChat)
+                .clickable(role = Role.Button, onClick = tapped(onClick = onChat))
                 .semantics { contentDescription = label; if (unread > 0) stateDescription = unread.toString() },
             Alignment.Center,
         ) { Icon(Icons.Filled.Forum, null, Modifier.size(24.dp), tint = theme.onAccent) }

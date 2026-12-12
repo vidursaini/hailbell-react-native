@@ -73,19 +73,27 @@ internal data class Appearance(
     val avatarUrl: String? = null,
     /** Quick topics on an empty chat. Null means the built-in ones, an empty list turns them off. */
     val topics: List<String>? = null,
+    /** "light" or "dark" when the dashboard fixed the look; anything else follows the app. */
+    val scheme: String? = null,
     val light: Palette? = null,
     val dark: Palette? = null,
 ) {
     data class Palette(
         val accent: String?, val onAccent: String?, val background: String?, val incoming: String?, val incomingText: String?,
+        /** The colour the background runs to, for a gradient. Only used when [background] is set too. */
+        val backgroundEnd: String? = null,
+        /** The gradient's direction as CSS writes it, 0 to 359. Null (unset, or not such a number) is 180: top to bottom. */
+        val backgroundAngle: Int? = null,
     ) {
         fun json(): JSONObject = JSONObject().putOpt("accent", accent).putOpt("onAccent", onAccent)
             .putOpt("background", background).putOpt("incoming", incoming).putOpt("incomingText", incomingText)
+            .putOpt("backgroundEnd", backgroundEnd).putOpt("backgroundAngle", backgroundAngle)
 
         companion object {
             fun parse(o: JSONObject) = Palette(
                 o.optStringOrNull("accent"), o.optStringOrNull("onAccent"), o.optStringOrNull("background"),
                 o.optStringOrNull("incoming"), o.optStringOrNull("incomingText"),
+                o.optStringOrNull("backgroundEnd"), Look.angle(o.opt("backgroundAngle")),
             )
         }
     }
@@ -93,7 +101,7 @@ internal data class Appearance(
     fun json(): JSONObject = JSONObject().putOpt("title", title).putOpt("subtitle", subtitle).putOpt("attachments", attachments)
         .putOpt("welcomeTitle", welcomeTitle).putOpt("welcomeText", welcomeText).putOpt("placeholder", placeholder)
         .putOpt("agentNames", agentNames).putOpt("teamPhotos", teamPhotos).putOpt("agentIdentity", agentIdentity).putOpt("avatarUrl", avatarUrl)
-        .putOpt("topics", topics?.let { JSONArray(it) }).putOpt("light", light?.json()).putOpt("dark", dark?.json())
+        .putOpt("topics", topics?.let { JSONArray(it) }).putOpt("scheme", scheme).putOpt("light", light?.json()).putOpt("dark", dark?.json())
 
     companion object {
         fun parse(o: JSONObject) = Appearance(
@@ -108,6 +116,7 @@ internal data class Appearance(
             agentIdentity = o.optStringOrNull("agentIdentity"),
             avatarUrl = o.optStringOrNull("avatarUrl"),
             topics = o.optJSONArray("topics")?.let { a -> (0 until a.length()).map { a.optString(it) } },
+            scheme = o.optStringOrNull("scheme"),
             light = o.optJSONObject("light")?.let(Palette::parse),
             dark = o.optJSONObject("dark")?.let(Palette::parse),
         )

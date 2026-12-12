@@ -1,6 +1,5 @@
 package com.hailbell
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -103,7 +102,7 @@ internal fun SwipeToReply(enabled: Boolean, theme: ChatTheme, onReply: () -> Uni
                 val shown = if (raw <= threshold) raw else minOf(max, threshold + (raw - threshold) * 0.35f)
                 scope.launch { offset.snapTo(shown) }
                 val past = raw >= threshold
-                if (past && !armed) view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                if (past && !armed) view.haptic(Haptic.TAP)
                 armed = past
             }
             follow()
@@ -159,7 +158,7 @@ internal fun QuoteBlock(quote: ReplyTo, name: String, onAccent: Boolean, theme: 
     val fill = if (onAccent) theme.onAccent.copy(alpha = 0.15f) else theme.primary.copy(alpha = 0.06f)
     Row(
         Modifier.fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(8.dp)).background(fill)
-            .then(if (onTap != null) Modifier.clickable { onTap(quote.id) } else Modifier),
+            .then(if (onTap != null) Modifier.clickable(onClick = tapped { onTap(quote.id) }) else Modifier),
     ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(bar))
         Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -190,7 +189,7 @@ internal fun ReplyBar(quote: ReplyTo, name: String, theme: ChatTheme, onCancel: 
             QuoteSnippet(quote.body, quote.image, theme.secondary, 1, quote.video)
         }
         Box(
-            Modifier.size(28.dp).clip(CircleShape).background(theme.incoming).clickable(onClick = onCancel)
+            Modifier.size(28.dp).clip(CircleShape).background(theme.incoming).clickable(onClick = tapped(onClick = onCancel))
                 .semantics { contentDescription = L10n.text("cancelReply") },
             Alignment.Center,
         ) { Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = theme.secondary) }

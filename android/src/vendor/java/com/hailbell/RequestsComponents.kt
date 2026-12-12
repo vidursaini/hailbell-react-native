@@ -2,7 +2,6 @@ package com.hailbell
 
 import android.icu.text.CompactDecimalFormat
 import android.text.format.DateUtils
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -220,7 +219,7 @@ internal fun VoteBox(votes: Int, voted: Boolean, theme: ChatTheme, modifier: Mod
     Column(
         modifier.clip(shape).background(fill).border(1.dp, if (voted) theme.accent.copy(alpha = 0.5f) else Color.Transparent, shape)
             .clickable {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                view.haptic(Haptic.VOTE)
                 onVote()
             }
             .defaultMinSize(minWidth = 52.dp, minHeight = 50.dp).padding(horizontal = 4.dp, vertical = 4.dp)
@@ -242,7 +241,7 @@ internal fun VoteButton(votes: Int, voted: Boolean, theme: ChatTheme, onVote: ()
     Row(
         Modifier.clip(CircleShape).background(fill)
             .clickable {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                view.haptic(Haptic.VOTE)
                 onVote()
             }
             .defaultMinSize(minHeight = 44.dp).padding(horizontal = 16.dp)
@@ -282,10 +281,11 @@ internal fun PostMenuItems(mine: Boolean, team: Boolean, close: () -> Unit, onRe
     @Composable
     fun item(text: String, icon: ImageVector, destructive: Boolean, action: () -> Unit) {
         val color = if (destructive) RED else MaterialTheme.colorScheme.onSurface
+        val view = LocalView.current
         DropdownMenuItem(
             text = { Text(text, style = ChatType.body, color = color) },
             leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = color) },
-            onClick = { close(); action() },
+            onClick = { view.haptic(Haptic.TAP); close(); action() },
         )
     }
     if (mine) {
@@ -320,9 +320,9 @@ internal fun PostConfirmDialog(confirm: PostConfirm?, dismiss: () -> Unit, perfo
         title = { Text(confirm.title, style = ChatType.headline) },
         text = confirm.message?.let { { Text(it, style = ChatType.subheadline) } },
         confirmButton = {
-            TextButton(onClick = { dismiss(); perform(confirm) }) { Text(confirm.action, color = RED, fontWeight = FontWeight.SemiBold) }
+            TextButton(onClick = tapped { dismiss(); perform(confirm) }) { Text(confirm.action, color = RED, fontWeight = FontWeight.SemiBold) }
         },
-        dismissButton = { TextButton(onClick = dismiss) { Text(L10n.text("cancel")) } },
+        dismissButton = { TextButton(onClick = tapped(onClick = dismiss)) { Text(L10n.text("cancel")) } },
     )
 }
 
@@ -350,7 +350,7 @@ internal fun RequestsNotice(store: RequestsStore, theme: ChatTheme, modifier: Mo
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), Alignment.TopCenter) {
             Row(
                 Modifier.shadow(8.dp, shape).clip(shape).background(if (theme.dark) Color(0xFF2C2C2E) else Color.White)
-                    .border(1.dp, theme.hairline, shape).clickable { store.notice.value = null }
+                    .border(1.dp, theme.hairline, shape).clickable(onClick = tapped { store.notice.value = null })
                     .padding(horizontal = 14.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -404,7 +404,7 @@ internal fun EmptyNote(
         if (button != null) {
             Row(
                 Modifier.clip(CircleShape).background(if (prominent) theme.accent else theme.accent.copy(alpha = 0.14f))
-                    .clickable(role = Role.Button, onClick = action).defaultMinSize(minHeight = 44.dp).padding(horizontal = 18.dp),
+                    .clickable(role = Role.Button, onClick = tapped(onClick = action)).defaultMinSize(minHeight = 44.dp).padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val ink = if (prominent) theme.onAccent else theme.accent
@@ -419,7 +419,7 @@ internal fun EmptyNote(
 @Composable
 internal fun BarButton(icon: ImageVector, label: String, theme: ChatTheme, tint: Color = theme.primary, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+        Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = tapped(onClick = onClick)).semantics { contentDescription = label },
         Alignment.Center,
     ) {
         Box(Modifier.size(36.dp).background(theme.card, CircleShape), Alignment.Center) {

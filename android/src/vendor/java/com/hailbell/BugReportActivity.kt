@@ -5,22 +5,18 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.net.Uri
 import android.os.Bundle
-import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -90,21 +86,25 @@ import kotlin.math.roundToInt
  * into the chat.
  */
 class BugReportActivity : ComponentActivity() {
+    /** How the screen that opened the report looked at that moment (see [Look.opened]). */
+    internal var night = false
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        when (Hailbell.darkMode) {
-            null -> enableEdgeToEdge()
-            true -> enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
-            false -> enableEdgeToEdge(
-                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            )
-        }
+        night = Look.opened(this, savedInstanceState)
+        val appearance = Hailbell.chat.appearance.value
+        hailbellBars(ChatTheme(appearance, Look.dark(Hailbell.darkMode, appearance.scheme, night)))
         super.onCreate(savedInstanceState)
         if (!Hailbell.isConfigured) { finish(); return }
         // Kept in a ViewModel so a rotation keeps the text, the screenshot and its markup.
         val state = ViewModelProvider(this)[ReportState::class.java]
         state.load(intent.getStringExtra(EXTRA_SCREENSHOT))
-        setContent { ReportScreen(state, onClose = ::finish) }
+        setContent { ReportScreen(state, night, onClose = ::finish) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(Look.NIGHT, night)
     }
 
     internal companion object {
@@ -165,9 +165,10 @@ internal class ReportState : ViewModel() {
 }
 
 @Composable
-private fun ReportScreen(state: ReportState, onClose: () -> Unit) {
+private fun ReportScreen(state: ReportState, night: Boolean, onClose: () -> Unit) {
     val appearance by Hailbell.chat.appearance.collectAsState()
-    val theme = ChatTheme(appearance, Hailbell.darkMode ?: isSystemInDarkTheme())
+    val theme = ChatTheme(appearance, Look.dark(Hailbell.darkMode, appearance.scheme, night))
+    HailbellBars(theme)
     var marking by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -180,7 +181,7 @@ private fun ReportScreen(state: ReportState, onClose: () -> Unit) {
             Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp)) {
                 Text(
                     L10n.text("cancel"), style = ChatType.body, color = theme.accent,
-                    modifier = Modifier.align(Alignment.CenterStart).clickable(onClick = onClose).padding(vertical = 8.dp),
+                    modifier = Modifier.align(Alignment.CenterStart).clickable(onClick = tapped(onClick = onClose)).padding(vertical = 8.dp),
                 )
                 Text(L10n.text("reportTitle"), style = ChatType.headline, color = theme.primary, modifier = Modifier.align(Alignment.Center))
                 Box(Modifier.align(Alignment.CenterEnd)) {
@@ -190,7 +191,7 @@ private fun ReportScreen(state: ReportState, onClose: () -> Unit) {
                         Text(
                             L10n.text("send"), style = ChatType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.accent,
                             modifier = Modifier.alpha(if (state.canSend) 1f else 0.4f)
-                                .clickable(enabled = state.canSend, onClick = state::send).padding(vertical = 8.dp),
+                                .clickable(enabled = state.canSend, onClick = tapped(onClick = state::send)).padding(vertical = 8.dp),
                         )
                     }
                 }
@@ -246,7 +247,7 @@ private fun ReportScreen(state: ReportState, onClose: () -> Unit) {
 @Composable
 private fun Pill(label: String, icon: @Composable () -> Unit, theme: ChatTheme, enabled: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(theme.incoming).clickable(enabled, onClick = onClick)
+        Modifier.clip(RoundedCornerShape(50)).background(theme.incoming).clickable(enabled, onClick = tapped(onClick = onClick))
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

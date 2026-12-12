@@ -36,7 +36,7 @@ struct ChatView: View {
                             TopicChips(topics: TopicChips.resolve(model.appearance.topics), theme: theme) { model.send($0) }
                         }
                         if model.hasMore {
-                            Button(L10n.text("earlier")) { model.loadEarlier() }
+                            Button(L10n.text("earlier")) { Haptics.tap(); model.loadEarlier() }
                                 .font(.footnote)
                                 .padding(.bottom, 8)
                         }
@@ -119,7 +119,7 @@ struct ChatView: View {
                 }
             }
         }
-        .background(theme.surface.ignoresSafeArea())
+        .hailbellBackdrop(theme)
         .tint(theme.accent)
         .onAppear { model.appeared() }
         .onDisappear { model.disappeared() }
@@ -156,6 +156,7 @@ struct ChatView: View {
     private func header(_ theme: ChatTheme) -> some View {
         HStack(spacing: 12) {
             if chrome.back {
+                // The board that pushed this chat gives the tap as the chat leaves, for the swipe back too.
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.backward").font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.secondary)
@@ -184,7 +185,7 @@ struct ChatView: View {
             Spacer(minLength: 0)
             if let onRequests = chrome.onRequests { requestsButton(theme, onRequests) }
             if !chrome.back {
-                Button { dismiss() } label: {
+                Button { Haptics.tap(); dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
@@ -196,7 +197,7 @@ struct ChatView: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 12)
-        .background(theme.surface)
+        .background(SurfaceBand(theme: theme))
         .overlay(alignment: .bottom) { if !theme.glass { Divider() } }
     }
 

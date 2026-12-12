@@ -1,6 +1,5 @@
 package com.hailbell
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,8 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,21 +45,27 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 
 /**
  * The sheet for a new request: a title and optional details. While the title is typed it offers up
  * to three requests that already say the same, each with "Vote for this instead". [onOpen] shows a
  * request on the board (after voting for an existing one instead); [onDone] closes the sheet.
+ * [postAs] is the first name the board would show for this person: while it is set, a switch under
+ * the details lets them post this one without it. Until the SDK knows that name (the session has
+ * not answered yet for this person), Post waits for it, so a choice to hide the name is never lost.
  */
 @Composable
-internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, onOpen: (String) -> Unit, onDone: () -> Unit) {
+internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, postAs: String?, onOpen: (String) -> Unit, onDone: () -> Unit) {
     var title by rememberSaveable { mutableStateOf("") }
     var details by rememberSaveable { mutableStateOf("") }
     var similar by remember { mutableStateOf<List<FeatureRequest>>(emptyList()) }
@@ -64,14 +73,21 @@ internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, onOpen: (S
     // and finds it there instead of offering to send the same request again.
     val outgoing by store.requestSend.collectAsState()
     val mine = outgoing?.text == title.trim()
-    val sending = outgoing?.busy == true
-    val error = outgoing?.error?.takeIf { mine }
+    // Post was tapped before the session said which name this person's request would show.
+    var waiting by remember { mutableStateOf(false) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val sending = outgoing?.busy == true || waiting
+    val error = outgoing?.error?.takeIf { mine } ?: nameError
     val byId by store.byId.collectAsState()
     val view = LocalView.current
     val titleFocus = remember { FocusRequester() }
     val detailsFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val canSend = !sending && title.isNotBlank()
+    val anonymous by Hailbell.anonymous.on.collectAsState()
+    // A refused post is felt once, not again each time the sheet is rebuilt with its error still up.
+    var errorFelt by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { runCatching { titleFocus.requestFocus(); keyboard?.show() } }
     // Look for the same idea once the typing pauses.
@@ -92,24 +108,40 @@ internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, onOpen: (S
         if (out.busy) return@LaunchedEffect
         if (out.sent && mine) {
             store.clearRequestSend()
-            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            view.haptic(Haptic.SUCCESS)
             title = ""
             details = ""
             onDone()
         } else if (!mine) {
             store.clearRequestSend()
+        } else if (out.refused && !errorFelt) {
+            errorFelt = true
+            view.haptic(Haptic.ERROR)
         }
     }
 
-    val send = send@{
+    val send = tapped send@{
         if (!canSend) return@send
-        store.sendRequest(title.trim(), details.trim())
+        errorFelt = false
+        nameError = null
+        waiting = true
+        scope.launch {
+            try {
+                // The switch as it stands when the name is known, which is when the request goes.
+                val went = Hailbell.postWhenNameKnown({ Hailbell.anonymous.on.value }) { hidden ->
+                    store.sendRequest(title.trim(), details.trim(), hidden)
+                }
+                if (!went) nameError = L10n.text("requestsOffline")
+            } finally {
+                waiting = false
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize().background(theme.surface)) {
         RequestsTopBar(
             L10n.text("newRequest"), theme,
-            start = { BarText(L10n.text("cancel"), theme.accent, FontWeight.Normal, enabled = !sending, onClick = onDone) },
+            start = { BarText(L10n.text("cancel"), theme.accent, FontWeight.Normal, enabled = !sending, onClick = tapped(onClick = onDone)) },
             end = {
                 // The word and the spinner share one slot, so the bar doesn't shift while it sends.
                 Box(contentAlignment = Alignment.Center) {
@@ -135,6 +167,7 @@ internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, onOpen: (S
                     if (value.contains('\n')) detailsFocus.requestFocus()
                     title = value.replace('\n', ' ').take(RequestsLimits.TITLE)
                     store.clearRequestSend()
+                    nameError = null
                 }
                 Hairline(theme, Modifier.padding(start = 16.dp))
                 Field(
@@ -142,16 +175,48 @@ internal fun NewRequestScreen(store: RequestsStore, theme: ChatTheme, onOpen: (S
                     options = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 ) { details = it.take(RequestsLimits.BODY) }
             }
+            if (postAs != null) AnonymousRow(anonymous, postAs, theme, enabled = !sending) { on ->
+                view.haptic(if (on) Haptic.ON else Haptic.OFF)
+                Hailbell.anonymous.set(on)
+            }
             error?.let { Text(it, style = ChatType.footnote, color = RED, modifier = Modifier.padding(horizontal = 4.dp)) }
             if (similar.isNotEmpty()) {
                 Suggestions(similar.map { byId[it.id] ?: it }, theme) { r ->
                     // Their idea is already there: add their vote to it and show it.
+                    view.haptic(if (r.voted) Haptic.TAP else Haptic.VOTE)
                     if (!r.voted) store.toggleVote(r.id)
                     onDone()
                     onOpen(r.id)
                 }
             }
         }
+    }
+}
+
+/**
+ * "Post anonymously", with a line under it that says what the switch does as it stands: the name
+ * the request would show, or that none will. The whole row is the switch.
+ */
+@Composable
+private fun AnonymousRow(on: Boolean, postAs: String, theme: ChatTheme, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    val caption = if (on) L10n.text("postAnonymouslyOn") else L10n.text("postAnonymouslyOff", mapOf("name" to postAs))
+    Row(
+        Modifier.fillMaxWidth().clip(REQUEST_CARD).background(theme.card)
+            .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp).semantics { stateDescription = caption },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(L10n.text("postAnonymously"), style = ChatType.body, color = theme.primary)
+            Text(caption, style = ChatType.footnote, color = theme.secondary)
+        }
+        Switch(
+            on, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White, checkedTrackColor = theme.accent, checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White, uncheckedTrackColor = theme.primary.copy(alpha = 0.16f), uncheckedBorderColor = Color.Transparent,
+            ),
+        )
     }
 }
 

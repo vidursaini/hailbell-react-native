@@ -51,6 +51,9 @@ struct Composer: View {
                     }
                     .glassAttachButton(theme)
                     .disabled(attachmentCount >= Self.maxImages)
+                    // The picker runs no code of ours when it is pressed, so the tap rides beside it.
+                    // Not when it is greyed out with four attachments: nothing opens then.
+                    .menuHaptic(enabled: attachmentCount < Self.maxImages)
                     .accessibilityLabel(L10n.text(videoLimits == nil ? "attach" : "attachMedia"))
                 }
                 HStack(alignment: .bottom, spacing: 6) {
@@ -73,7 +76,7 @@ struct Composer: View {
         .padding(.horizontal, theme.glass ? 16 : 12)
         .padding(.top, 8)
         .padding(.bottom, theme.glass ? 4 : 8)
-        .background(theme.glass ? Color.clear : theme.surface)
+        .background { if !theme.glass { SurfaceBand(theme: theme) } }
         .onChange(of: picks) { items in load(items) }
         .onChange(of: fieldFocused) { focused = $0 }
         // The chat closed with a video still waiting: stop compressing and drop the file.
@@ -231,6 +234,7 @@ struct Composer: View {
 
     private func send() {
         guard canSend else { return }
+        Haptics.tap()
         onSend(draft, images, video?.prepared)
         draft = ""
         images = []

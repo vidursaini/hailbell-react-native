@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -172,11 +171,20 @@ internal class RequestsNavigator(start: List<RequestsRoute>, composing: Boolean 
  * the whole thing from its first screen; null when it is part of the app's own screen.
  */
 @Composable
-internal fun RequestsHost(launch: RequestsLaunch, navigator: RequestsNavigator, onClose: (() -> Unit)?, modifier: Modifier = Modifier, fullScreen: Boolean) {
+internal fun RequestsHost(
+    launch: RequestsLaunch, navigator: RequestsNavigator, onClose: (() -> Unit)?, modifier: Modifier = Modifier, fullScreen: Boolean,
+    /** How the screen that opened this one looked ([Look.opened]). Null inside the app's own screen, which it follows. */
+    night: Boolean? = null,
+) {
     val store = Hailbell.requests
     val chat = Hailbell.chat
     val appearance by chat.appearance.collectAsState()
-    val theme = ChatTheme(appearance, Hailbell.darkMode ?: isSystemInDarkTheme(), raised = false)
+    val theme = ChatTheme(appearance, Look.dark(Hailbell.darkMode, appearance.scheme, night ?: isSystemInDarkTheme()), raised = false)
+    // In a screen of its own the bars are Hailbell's; inside the app's screen they stay the app's.
+    if (fullScreen) HailbellBars(theme)
+    // The name this person would post under, once their session has said: the new request form
+    // offers to leave it off. It follows the session, not the plan the screen opened with.
+    val postingName by Hailbell.postingName.state.collectAsState()
     val holder = rememberSaveableStateHolder()
     val current = navigator.stack.last()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -188,7 +196,7 @@ internal fun RequestsHost(launch: RequestsLaunch, navigator: RequestsNavigator, 
     RequestsMaterial(theme) {
         CompositionLocalProvider(LocalContentColor provides theme.primary) {
             Box(
-                modifier.fillMaxSize().background(theme.surface)
+                modifier.fillMaxSize().backdrop(theme)
                     .then(if (fullScreen) Modifier.systemBarsPadding() else Modifier).imePadding(),
             ) {
                 AnimatedContent(
@@ -228,7 +236,7 @@ internal fun RequestsHost(launch: RequestsLaunch, navigator: RequestsNavigator, 
                 }
                 NewRequestSheet(navigator.composing, theme, { navigator.composing = false }) {
                     NewRequestScreen(
-                        store, theme,
+                        store, theme, (postingName as? PostingName.Known)?.name,
                         onOpen = { id -> navigator.show(navigator.stack.takeWhile { it !is RequestsRoute.Detail } + RequestsRoute.Detail(id)) },
                         onDone = { navigator.composing = false },
                     )
@@ -247,7 +255,7 @@ private fun NewRequestSheet(visible: Boolean, theme: ChatTheme, dismiss: () -> U
     AnimatedVisibility(visible, enter = slideInVertically(tween(300)) { it }, exit = slideOutVertically(tween(240)) { it }) {
         val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         Column(
-            Modifier.fillMaxSize().padding(top = 12.dp).clip(shape).background(theme.surface)
+            Modifier.fillMaxSize().padding(top = 12.dp).clip(shape).backdrop(theme)
                 // Taps on the sheet's own background must not fall through to the dimmed board.
                 .clickable(interactionSource = null, indication = null) {},
         ) { content() }
@@ -324,16 +332,14 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
     /** The request a tapped push opened, until it has loaded: if it is gone, the list shows instead. */
     private var pushed by mutableStateOf<String?>(null)
 
+    /** How the screen that opened this one looked at that moment (see [Look.opened]). */
+    internal var night = false
+        private set
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
-        val transparent = android.graphics.Color.TRANSPARENT
-        when (Hailbell.darkMode) {
-            null -> enableEdgeToEdge()
-            true -> enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(transparent), androidx.activity.SystemBarStyle.dark(transparent))
-            false -> enableEdgeToEdge(
-                androidx.activity.SystemBarStyle.light(transparent, transparent),
-                androidx.activity.SystemBarStyle.light(transparent, transparent),
-            )
-        }
+        night = Look.opened(this, savedInstanceState)
+        val appearance = Hailbell.chat.appearance.value
+        hailbellBars(ChatTheme(appearance, Look.dark(Hailbell.darkMode, appearance.scheme, night), raised = false))
         super.onCreate(savedInstanceState)
         // Brought back by the system before the app configured Hailbell: nothing to show.
         if (!Hailbell.isConfigured) {
@@ -344,7 +350,7 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
         // Requests was turned off between the call and this screen.
         if (!plan.board) {
             when (whenBoardOff(fromPush = intent.getBooleanExtra(FROM_PUSH, false))) {
-                BoardOff.CHAT -> startActivity(android.content.Intent(this, ChatActivity::class.java))
+                BoardOff.CHAT -> startActivity(android.content.Intent(this, ChatActivity::class.java).putExtra(Look.NIGHT, night))
                 // The app, when this screen is all there is of it; otherwise what was under it.
                 BoardOff.LEAVE -> if (isTaskRoot) packageManager.getLaunchIntentForPackage(packageName)?.let { runCatching { startActivity(it) } }
             }
@@ -360,7 +366,7 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
         setContent {
             // Under the host's own back handling, which steps through its screens first.
             BackHandler(onBack = ::close)
-            RequestsHost(plan, nav, onClose = ::close, fullScreen = true)
+            RequestsHost(plan, nav, onClose = ::close, fullScreen = true, night = night)
             val id = pushed
             LaunchedEffect(id) {
                 if (id == null) return@LaunchedEffect
@@ -402,6 +408,7 @@ class RequestsActivity : androidx.activity.ComponentActivity() {
 
     override fun onSaveInstanceState(outState: android.os.Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(Look.NIGHT, night)
         val plan = launch ?: return
         outState.putBoolean(ROOT_BOARD, plan.root == RequestsLaunch.Root.BOARD)
         outState.putBoolean(REQUESTS_BUTTON, plan.requestsButton)

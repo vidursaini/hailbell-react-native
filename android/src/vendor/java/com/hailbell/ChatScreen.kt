@@ -142,7 +142,7 @@ internal fun ChatScreen(
             if (hasMore) item("earlier") {
                 Text(
                     L10n.text("earlier"), style = ChatType.footnote, color = theme.accent, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().clickable { model.loadEarlier() }.padding(bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = tapped { model.loadEarlier() }).padding(bottom = 8.dp),
                 )
             }
             items(messages, key = { it.id }) { m ->
@@ -178,7 +178,7 @@ internal fun ChatScreen(
             items(pending, key = { it.id }) { p ->
                 RowFrame(mine = true) {
                     Column(
-                        Modifier.clickable(enabled = p.failed) { model.retry(p) },
+                        Modifier.clickable(enabled = p.failed, onClick = tapped { model.retry(p) }),
                         horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         val quote = p.replyTo
@@ -231,7 +231,7 @@ private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit, chro
         ) {
             if (chrome.back) {
                 Box(
-                    Modifier.size(32.dp).clip(CircleShape).background(theme.incoming).clickable(onClick = onClose)
+                    Modifier.size(32.dp).clip(CircleShape).background(theme.incoming).clickable(onClick = tapped(onClick = onClose))
                         .semantics { contentDescription = L10n.text("back") },
                     Alignment.Center,
                 ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp), tint = theme.secondary) }
@@ -255,7 +255,7 @@ private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit, chro
             }
             chrome.onRequests?.let { RequestsButton(RequestsConfig.title(chrome.requestsLabel), theme, it) }
             if (!chrome.back) Box(
-                Modifier.size(32.dp).background(theme.incoming, CircleShape).clickable(onClick = onClose)
+                Modifier.size(32.dp).background(theme.incoming, CircleShape).clickable(onClick = tapped(onClick = onClose))
                     .semantics { contentDescription = L10n.text("close") },
                 Alignment.Center,
             ) { Icon(Icons.Filled.Close, null, Modifier.size(18.dp), tint = theme.secondary) }
@@ -272,7 +272,7 @@ private fun Header(model: ChatModel, theme: ChatTheme, onClose: () -> Unit, chro
 private fun RequestsButton(title: String, theme: ChatTheme, onClick: () -> Unit) {
     val large = LocalDensity.current.fontScale >= 1.3f
     Box(
-        Modifier.clip(CircleShape).background(theme.accent.copy(alpha = 0.14f)).clickable(onClick = onClick)
+        Modifier.clip(CircleShape).background(theme.accent.copy(alpha = 0.14f)).clickable(onClick = tapped(onClick = onClick))
             .defaultMinSize(minWidth = 32.dp, minHeight = 32.dp).padding(horizontal = if (large) 0.dp else 11.dp)
             .semantics { contentDescription = title },
         Alignment.Center,

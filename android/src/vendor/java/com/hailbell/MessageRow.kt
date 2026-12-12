@@ -160,13 +160,13 @@ private fun MessageMenu(message: Message, onReply: (() -> Unit)?, content: @Comp
             DropdownMenuItem(
                 text = { Text(replyLabel) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.Reply, null) },
-                onClick = { open = false; onReply() },
+                onClick = tapped { open = false; onReply() },
             )
             if (message.body.isNotEmpty()) {
                 DropdownMenuItem(
                     text = { Text(stringResource(android.R.string.copy)) },
                     leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                    onClick = { open = false; clipboard.setText(AnnotatedString(message.body)) },
+                    onClick = tapped { open = false; clipboard.setText(AnnotatedString(message.body)) },
                 )
             }
         }
@@ -270,7 +270,7 @@ private fun CardBubble(text: String, card: Card, theme: ChatTheme, act: (String)
         }
         Row(
             Modifier.scale(scale).fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(theme.accent)
-                .clickable(press, null) {
+                .clickable(press, null, onClick = tapped {
                     act("tapped")
                     val placement = card.placement
                     val activity = context.activity()
@@ -279,7 +279,7 @@ private fun CardBubble(text: String, card: Card, theme: ChatTheme, act: (String)
                     else if (placement != null) Hailbell.onPaywall?.invoke(placement) { act("purchased") }
                     else if (card.type == "review" && activity != null) Review.open(activity, card.url)
                     else card.url?.let { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
-                }
+                })
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -302,7 +302,7 @@ private fun CardBubble(text: String, card: Card, theme: ChatTheme, act: (String)
         if (card.state == "sent") {
             Text(
                 L10n.text("notNow"), style = ChatType.footnote, color = theme.secondary, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().clickable { act("dismissed") }.padding(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth().clickable(onClick = tapped { act("dismissed") }).padding(vertical = 2.dp),
             )
         }
     }

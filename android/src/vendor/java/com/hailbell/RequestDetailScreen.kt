@@ -284,7 +284,7 @@ private fun Comments(
                     state.loaded -> Text(L10n.text("noComments"), style = ChatType.subheadline, color = theme.secondary)
                     state.failed != null -> Text(
                         L10n.text("retry"), style = ChatType.subheadline.copy(fontWeight = FontWeight.Medium), color = theme.accent,
-                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = retry).padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = tapped(onClick = retry)).padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                     else -> CircularProgressIndicator(Modifier.size(22.dp), color = theme.secondary, strokeWidth = 2.dp)
                 }
@@ -331,7 +331,7 @@ private fun CommentRow(
             Text(rememberAge(c.createdAt), style = ChatType.caption, color = theme.secondary, maxLines = 1)
             Box {
                 Box(
-                    Modifier.size(40.dp, 32.dp).clip(CircleShape).clickable(role = Role.Button) { menu = true }.semantics { contentDescription = L10n.text("more") },
+                    Modifier.size(40.dp, 32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = tapped { menu = true }).semantics { contentDescription = L10n.text("more") },
                     Alignment.Center,
                 ) { Icon(Icons.Filled.MoreHoriz, null, Modifier.size(18.dp), tint = theme.secondary) }
                 DropdownMenu(menu, { menu = false }) {
@@ -343,7 +343,7 @@ private fun CommentRow(
         Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 L10n.text("reply"), style = ChatType.footnote.copy(fontWeight = FontWeight.SemiBold), color = theme.accent,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { onReply(c) }.padding(vertical = 4.dp).padding(end = 8.dp),
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClick = tapped { onReply(c) }).padding(vertical = 4.dp).padding(end = 8.dp),
             )
             if (c.pending) PendingNote(theme)
         }
@@ -370,7 +370,7 @@ private fun CommentField(
                     color = theme.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 Box(
-                    Modifier.size(44.dp, 32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = cancelReply)
+                    Modifier.size(44.dp, 32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = tapped(onClick = cancelReply))
                         .semantics { contentDescription = L10n.text("cancelReply") },
                     Alignment.Center,
                 ) {
@@ -397,7 +397,7 @@ private fun CommentField(
             AnimatedVisibility(canSend || sending, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
                 Box(
                     Modifier.padding(start = 6.dp, bottom = 4.dp).size(28.dp).clip(CircleShape).background(theme.accent)
-                        .clickable(enabled = canSend, role = Role.Button, onClick = send).semantics { contentDescription = L10n.text("send") },
+                        .clickable(enabled = canSend, role = Role.Button, onClick = tapped(onClick = send)).semantics { contentDescription = L10n.text("send") },
                     Alignment.Center,
                 ) {
                     if (sending) CircularProgressIndicator(Modifier.size(14.dp), color = theme.onAccent, strokeWidth = 2.dp)

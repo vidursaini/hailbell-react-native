@@ -33,7 +33,13 @@ public final class Hailbell: ObservableObject {
     var watchedPush: String?
     /// Where the session for whoever is here now stands: started, failed, or neither yet.
     private(set) var sessionLive = false
-    private(set) var sessionDown = false
+    var sessionDown = false { didSet { if sessionDown { nameSettled() } } }
+    /// Whether the session for whoever is here now has said which name a request would show
+    /// (`requestsConfig?.postAs`, where nil is "no name"). False from launch, and from a change of
+    /// person, until that session answers: the new request form does not post meanwhile.
+    private(set) var postNameKnown = false { didSet { if postNameKnown { nameSettled() } } }
+    /// Posts waiting to learn that name.
+    private var nameWaiters: [CheckedContinuation<Void, Never>] = []
     /// Goes up when the person using the app changes: a sign-out, another account, deleted data.
     /// A request push tapped before that is the last person's, and does not open (RequestPush.swift).
     private(set) var person = 0
@@ -62,8 +68,10 @@ public final class Hailbell: ObservableObject {
     /// so they see the reply. Set to false if your app asks for notification permission itself.
     public static var asksForNotifications = true
 
-    /// Whether the chat is dark. Nil (the default) follows the phone's setting. Set it when your app has
-    /// its own fixed look, so the chat matches the app rather than the system: an always-dark app sets true.
+    /// Whether Hailbell's screens (the chat, Requests and the bug report) are dark. Set it when your app
+    /// has its own fixed look, so they match the app rather than the system: an always-dark app sets true.
+    /// Nil (the default) leaves it to the dashboard's chat design when that says light or dark, and
+    /// otherwise to the screen that opens Hailbell: its look at that moment, kept until Hailbell's screen closes.
     public static var darkMode: Bool?
 
     /// How `open()` puts its screen up. `.automatic` (the default) keeps the chat's page sheet for a
@@ -100,6 +108,9 @@ public final class Hailbell: ObservableObject {
     public static func identify(userId: String? = nil, name: String? = nil, email: String? = nil, identityToken: String? = nil) {
         // Another account than the one in place, without reset() in between.
         let switched = shared.identity.firebaseIdToken != nil || (shared.identity.userId != nil && shared.identity.userId != userId)
+        // Many apps call this each time they come to the front, for the person already here. The
+        // name a request would show is still theirs, so the form keeps its switch.
+        let samePerson = shared.identity.firebaseIdToken == nil && shared.identity.userId == userId && shared.identity.name == name
         shared.identity.userId = userId
         shared.identity.name = name
         shared.identity.email = email
@@ -107,6 +118,7 @@ public final class Hailbell: ObservableObject {
         shared.identity.firebaseIdToken = nil
         shared.firebaseConversation = nil
         shared.sessionStale()
+        if !samePerson { shared.forgetName() }
         // A different user than the saved board's, without reset() in between: empty it as reset() does.
         let board = shared.requests.generation
         shared.requests.adopt(owner: userId)
@@ -124,12 +136,16 @@ public final class Hailbell: ObservableObject {
         // One Firebase user after another can't be told apart here (the SDK sees only a token
         // closure); `sessionServed` tells them apart when the session answers.
         let switched = shared.identity.userId != nil || shared.identity.identityToken != nil
+        // Called again with the same name, most likely for the Firebase user already here: the
+        // switch stays on the form, but nothing posts until the session says whose name it is.
+        let again = shared.identity.firebaseIdToken != nil && shared.identity.name == name
         shared.identity.userId = nil
         shared.identity.identityToken = nil
         shared.identity.name = name
         shared.identity.email = email
         shared.identity.firebaseIdToken = firebaseIdToken
         shared.sessionStale()
+        shared.forgetName(keepShown: again)
         if switched { shared.personChanged() }
         Task { await shared.refreshSession() }
     }
@@ -150,6 +166,7 @@ public final class Hailbell: ObservableObject {
         shared.identity = Identity()
         shared.firebaseConversation = nil
         shared.sessionStale()
+        shared.forgetName()
         shared.chat.reset()
         shared.requests.reset()
         if someone { shared.personChanged() }
@@ -167,6 +184,7 @@ public final class Hailbell: ObservableObject {
         shared.identity = Identity(metadata: shared.identity.metadata)
         shared.firebaseConversation = nil
         shared.sessionStale()
+        shared.forgetName()
         shared.chat.reset()
         shared.requests.reset()
         shared.personChanged()
@@ -225,7 +243,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.8.0"
+    public nonisolated static let sdkVersion = "1.9.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before
@@ -309,6 +327,7 @@ public final class Hailbell: ObservableObject {
     /// Takes the server's answer about Requests and saves it for the next launch.
     func applyRequests(_ config: RequestsConfig?, appId: String, defaults: UserDefaults = .standard) {
         if requestsConfig != config { requestsConfig = config }
+        postNameKnown = true
         RequestsConfig.save(config, appId: appId, in: defaults)
     }
 
@@ -337,16 +356,19 @@ public final class Hailbell: ObservableObject {
         if fromPush, top.isBeingDismissed || top.isBeingPresented { return false }
         let fullScreen = launch.fullScreen(Self.presentation)
         let host: UIViewController
+        // Each is pinned to one look while it is up (Look.swift): the app's, the dashboard's, or
+        // that of the screen it opens over. The sheet, its grabber and the status bar follow it too.
         if launch.board {
             let board = BoardHostingController(launch: launch)
+            board.keepLook(of: top, chat: chat)
             boardHost = board
             host = board
         } else {
-            host = UIHostingController(rootView: HailbellChatView())
+            let sheet = LookHostingController(rootView: HailbellChatView())
+            sheet.keepLook(of: top, chat: chat)
+            host = sheet
         }
         host.modalPresentationStyle = fullScreen ? .fullScreen : .pageSheet
-        // The sheet, its grabber and the status bar follow the chat's look too, not only the SwiftUI content.
-        if let dark = Self.darkMode { host.overrideUserInterfaceStyle = dark ? .dark : .light }
         if !fullScreen, let sheet = host.sheetPresentationController {
             sheet.prefersGrabberVisible = true
             // Full height straight away: a shorter glass sheet turned solid with a visible jump when the keyboard came up.
@@ -393,7 +415,7 @@ public final class Hailbell: ObservableObject {
         guard let top = topViewController() else { return }
         let host = ReportHostingController(rootView: BugReportScreen(model: chat, screenshot: screenshot))
         host.modalPresentationStyle = .pageSheet
-        if let dark = Self.darkMode { host.overrideUserInterfaceStyle = dark ? .dark : .light }
+        host.keepLook(of: top, chat: chat)
         if let sheet = host.sheetPresentationController {
             sheet.prefersGrabberVisible = true
             sheet.detents = [.large()]
@@ -439,6 +461,38 @@ public final class Hailbell: ObservableObject {
         guard identity.firebaseIdToken != nil else { return }
         if let had = firebaseConversation, had != conversationId { personChanged() }
         firebaseConversation = conversationId
+    }
+
+    /// Who is here may have changed: the name the board would post under was the last person's,
+    /// so the form stops offering it and holds a post until the new session says whose it is now.
+    /// `keepShown` leaves the switch on the form meanwhile, for a person who is very likely the same.
+    private func forgetName(keepShown: Bool = false) {
+        postNameKnown = false
+        // A session answer still on its way was asked for the person before this one.
+        sessionGeneration += 1
+        if !keepShown, requestsConfig?.postAs != nil { requestsConfig = requestsConfig?.withoutName }
+    }
+
+    /// The first name a new request would show, or nil when it would show none. "Not known yet"
+    /// is neither: this waits for the session of whoever is here now, so a request is never posted
+    /// with a name because the answer about the name had not arrived. Throws the sentence to show
+    /// when that session could not start, and asks for it again.
+    func postName() async throws -> String? {
+        while !postNameKnown {
+            if sessionDown {
+                reconnectNow()
+                throw APIError(status: 0, message: L10n.text("requestsOffline"))
+            }
+            await withCheckedContinuation { nameWaiters.append($0) }
+        }
+        return requestsConfig?.postAs
+    }
+
+    /// The name is known, or the session failed: posts that were waiting look again.
+    private func nameSettled() {
+        let waiting = nameWaiters
+        nameWaiters = []
+        for waiter in waiting { waiter.resume() }
     }
 
     /// The identity changed, or a session is being asked for: the one in hand is not to be trusted.
@@ -529,11 +583,7 @@ struct Identity {
 public struct HailbellChatView: View {
     public init() {}
     public var body: some View {
-        if let dark = Hailbell.darkMode {
-            ChatView(model: Hailbell.shared.chat).environment(\.colorScheme, dark ? .dark : .light)
-        } else {
-            ChatView(model: Hailbell.shared.chat)
-        }
+        ChatView(model: Hailbell.shared.chat).hailbellColorScheme()
     }
 }
 

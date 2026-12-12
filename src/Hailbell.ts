@@ -345,8 +345,9 @@ export const Hailbell = {
   },
 
   /**
-   * Whether the chat is dark. Null (the default) follows the phone's setting. Set it when your app
-   * has its own fixed look, so the chat matches the app: an always-dark app sets true.
+   * Whether Hailbell's screens are dark. Set it when your app has its own fixed look, so they match
+   * the app: an always-dark app sets true. Null (the default) leaves it to the dashboard's chat
+   * design when that says light or dark, and otherwise to the native screen that opens Hailbell.
    */
   get darkMode(): boolean | null {
     return darkMode;

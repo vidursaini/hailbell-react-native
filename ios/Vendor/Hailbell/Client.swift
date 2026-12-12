@@ -42,6 +42,23 @@ struct Assistant: Codable, Equatable {
     let provider: String
 }
 
+/// A field added after the first release of its type. A value of the wrong kind reads as nothing,
+/// where a plain optional would fail the whole session.
+struct Lenient<Value: Codable & Equatable>: Codable, Equatable {
+    var value: Value?
+
+    init(_ value: Value?) { self.value = value }
+
+    init(from decoder: Decoder) throws {
+        value = try? decoder.singleValueContainer().decode(Value.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(value)
+    }
+}
+
 /// The chat design published from the dashboard. Anything unset falls back to the built-in look.
 struct Appearance: Codable, Equatable {
     struct Palette: Codable, Equatable {
@@ -50,7 +67,14 @@ struct Appearance: Codable, Equatable {
         let background: String?
         let incoming: String?
         let incomingText: String?
+        /// "#rrggbb". With `background`, the screens are painted with a gradient between the two.
+        var backgroundEnd: Lenient<String>? = nil
+        /// The gradient's angle as CSS counts it, 0...359. 180 (top to bottom) when absent.
+        var backgroundAngle: Lenient<Double>? = nil
     }
+
+    /// "light" or "dark" when the dashboard fixed the look; "auto" or absent leaves it open.
+    var scheme: Lenient<String>? = nil
 
     var title: String?
     var subtitle: String?

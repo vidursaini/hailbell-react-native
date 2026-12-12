@@ -47,7 +47,7 @@ internal fun TopicChips(topics: List<String>, theme: ChatTheme, onTap: (String) 
             Text(
                 topic, style = ChatType.subheadline.copy(fontWeight = FontWeight.Medium), color = theme.accent,
                 modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, theme.accent.copy(alpha = 0.5f), RoundedCornerShape(50))
-                    .clickable { onTap(topic) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    .clickable(onClick = tapped { onTap(topic) }).padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
     }
@@ -71,9 +71,9 @@ internal fun NotifyAskRow(state: NotifyAsk.State, theme: ChatTheme, onAllow: () 
             L10n.text(if (state == NotifyAsk.State.SETTINGS) "notifySettings" else "notifyAllow"),
             style = ChatType.body.copy(fontWeight = FontWeight.SemiBold), color = theme.onAccent, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(50)).background(theme.accent)
-                .clickable(onClick = onAllow).padding(vertical = 11.dp),
+                .clickable(onClick = tapped(onClick = onAllow)).padding(vertical = 11.dp),
         )
-        Text(L10n.text("notNow"), style = ChatType.footnote, color = theme.secondary, modifier = Modifier.clickable(onClick = onNotNow))
+        Text(L10n.text("notNow"), style = ChatType.footnote, color = theme.secondary, modifier = Modifier.clickable(onClick = tapped(onClick = onNotNow)))
     }
 }
 

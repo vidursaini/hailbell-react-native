@@ -7,6 +7,9 @@ struct RequestDetailView: View {
     let id: String
     @ObservedObject var store: RequestsStore
     @ObservedObject var chat: ChatModel
+    /// Takes this screen down once its request is deleted or its author hidden. The board does it
+    /// itself, so that leaving this way gives no back tap: nobody pressed back.
+    var onGone: (() -> Void)?
 
     @State private var draft = ""
     /// This view, to the store: what it shows loads again after `Hailbell.reset()`.
@@ -57,7 +60,7 @@ struct RequestDetailView: View {
                 if request != nil { composer(theme) }
             }
         }
-        .background(theme.surface.ignoresSafeArea())
+        .hailbellBackdrop(theme)
         .requestsNotice(store, theme: theme)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -72,6 +75,7 @@ struct RequestDetailView: View {
                     } label: {
                         Image(systemName: "ellipsis")
                     }
+                    .menuHaptic()
                     .accessibilityLabel(L10n.text("more"))
                 }
             }
@@ -92,7 +96,9 @@ struct RequestDetailView: View {
             let done: Bool
             if c.kind == .delete { done = await store.delete(c.target, in: requestId) } else { done = await store.hideAuthor(of: c.target, in: requestId) }
             // The request itself went: nothing left to show here.
-            if done, case .request = c.target { dismiss() }
+            if done, case .request = c.target {
+                if let onGone { onGone() } else { dismiss() }
+            }
         }
     }
 
@@ -172,7 +178,7 @@ struct RequestDetailView: View {
                     if state.loaded {
                         Text(L10n.text("noComments")).font(.subheadline).foregroundStyle(.secondary)
                     } else if state.failed != nil {
-                        Button(L10n.text("retry")) { Task { await store.loadDetail(id) } }.font(.subheadline.weight(.medium))
+                        Button(L10n.text("retry")) { Haptics.tap(); Task { await store.loadDetail(id) } }.font(.subheadline.weight(.medium))
                     } else {
                         ProgressView()
                     }
@@ -219,6 +225,7 @@ struct RequestDetailView: View {
                         .frame(width: 32, height: 24)
                         .contentShape(Rectangle())
                 }
+                .menuHaptic()
                 .accessibilityLabel(L10n.text("more"))
             }
             Text(verbatim: c.body)
@@ -226,6 +233,7 @@ struct RequestDetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Button(L10n.text("reply")) {
+                    Haptics.tap()
                     replyingTo = c
                     composing = true
                 }
@@ -269,7 +277,7 @@ struct RequestDetailView: View {
                     Text(L10n.text("replyingTo", ["name": replyingTo.author.displayName(appName: chat.appName)]))
                         .font(.footnote.weight(.semibold)).foregroundStyle(theme.accent).lineLimit(1)
                     Spacer(minLength: 0)
-                    Button { self.replyingTo = nil } label: {
+                    Button { Haptics.tap(); self.replyingTo = nil } label: {
                         Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.secondary)
                             .frame(width: 24, height: 24)
@@ -322,7 +330,12 @@ struct RequestDetailView: View {
         .padding(.bottom, theme.glass ? 4 : 8)
         // On glass the comments scroll under the field; they fade out behind it so its words stay readable.
         .background {
-            if theme.glass {
+            if theme.gradient != nil {
+                // The same fade, of this strip's own part of the screen's gradient.
+                SurfaceBand(theme: theme)
+                    .mask { LinearGradient(colors: theme.glass ? [.clear, .black.opacity(0.94), .black] : [.black, .black], startPoint: .top, endPoint: .bottom) }
+                    .ignoresSafeArea(edges: .bottom)
+            } else if theme.glass {
                 LinearGradient(colors: [theme.surface.opacity(0), theme.surface.opacity(0.94), theme.surface], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: .bottom)
             } else {
@@ -336,6 +349,7 @@ struct RequestDetailView: View {
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !sending else { return }
+        Haptics.tap()
         sending = true
         sendError = nil
         let parent = replyingTo

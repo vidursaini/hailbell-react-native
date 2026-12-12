@@ -131,7 +131,7 @@ internal object BugReports {
      */
     fun openWithoutScreenshot(activity: Activity) {
         if (opening || activity is BugReportActivity) return
-        activity.startActivity(Intent(activity, BugReportActivity::class.java))
+        activity.startActivity(Look.from(activity, Intent(activity, BugReportActivity::class.java)))
     }
 
     /** Takes a screenshot of [activity]'s window, then opens the report screen over it. */
@@ -143,7 +143,7 @@ internal object BugReports {
                 val file = bitmap?.let { save(activity.applicationContext, it) }
                 opening = false
                 if (activity.isFinishing || activity.isDestroyed) { file?.delete(); return@launch }
-                val intent = Intent(activity, BugReportActivity::class.java)
+                val intent = Look.from(activity, Intent(activity, BugReportActivity::class.java))
                 file?.let { intent.putExtra(BugReportActivity.EXTRA_SCREENSHOT, it.absolutePath) }
                 activity.startActivity(intent)
             }

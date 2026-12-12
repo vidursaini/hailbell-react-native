@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit
 internal interface RequestsApi {
     suspend fun requests(tab: RequestsTab, sort: RequestsSort, query: String, cursor: String?): RequestsPage
     suspend fun request(id: String): RequestDetail
-    suspend fun createRequest(title: String, body: String): FeatureRequest
+    /** [anonymous]: this request shows no name, on a board that shows names. */
+    suspend fun createRequest(title: String, body: String, anonymous: Boolean = false): FeatureRequest
     suspend fun vote(id: String, voted: Boolean): VoteAnswer
     suspend fun comment(requestId: String, body: String, parentId: String?): RequestComment
     suspend fun delete(target: RequestsTarget)
@@ -43,8 +44,8 @@ internal class ClientRequestsApi(private val client: Client) : RequestsApi {
     override suspend fun request(id: String): RequestDetail =
         RequestDetail.parse(client.request("GET", "/v1/requests/${RequestsFormat.segment(id)}"))
 
-    override suspend fun createRequest(title: String, body: String): FeatureRequest {
-        val out = client.request("POST", "/v1/requests", JSONObject().put("title", title).put("body", body))
+    override suspend fun createRequest(title: String, body: String, anonymous: Boolean): FeatureRequest {
+        val out = client.request("POST", "/v1/requests", RequestsFormat.createBody(title, body, anonymous))
         return FeatureRequest.parse(out.opt("request")) ?: throw org.json.JSONException("No request")
     }
 
@@ -160,7 +161,11 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
      * seen that. Kept here so a screen that was rebuilt (a rotation) finds its send still out,
      * can't send it again, and clears its field when it lands.
      */
-    data class Sending(val text: String, val phase: Phase = Phase.SENDING, val error: String? = null) {
+    data class Sending(
+        val text: String, val phase: Phase = Phase.SENDING, val error: String? = null,
+        /** The server said no (a limit, a blocked author, a bad title), as opposed to never being reached. */
+        val refused: Boolean = false,
+    ) {
         enum class Phase { SENDING, SENT, FAILED }
 
         val busy: Boolean get() = phase == Phase.SENDING
@@ -720,17 +725,17 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
      * Sends a new request for the sheet: [requestSend] says how it goes. False, and nothing is
      * sent, while one is already on its way.
      */
-    fun sendRequest(title: String, body: String): Boolean {
+    fun sendRequest(title: String, body: String, anonymous: Boolean = false): Boolean {
         if (requestSend.value?.busy == true) return false
         val text = title.take(RequestsLimits.TITLE)
         requestSend.value = Sending(text)
         val asked = generation
         scope.launch {
             val end = try {
-                create(title, body)
+                create(title, body, anonymous)
                 Sending(text, Sending.Phase.SENT)
             } catch (e: Exception) {
-                Sending(text, Sending.Phase.FAILED, (e as? ApiError)?.message ?: L10n.text("requestsOffline"))
+                Sending(text, Sending.Phase.FAILED, (e as? ApiError)?.message ?: L10n.text("requestsOffline"), refused = refused(e))
             }
             // Signed out meanwhile: reset() already forgot this send.
             if (asked == generation) requestSend.value = end
@@ -769,10 +774,10 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
     }
 
     /** Posts a new request and puts it at the top of the Open lists. Throws an [ApiError] whose message is the sentence to show. */
-    suspend fun create(title: String, body: String): FeatureRequest = write {
+    suspend fun create(title: String, body: String, anonymous: Boolean = false): FeatureRequest = write {
         val asked = generation
         val made = try {
-            withSession { it.createRequest(title.take(RequestsLimits.TITLE), body.take(RequestsLimits.BODY)) }
+            withSession { it.createRequest(title.take(RequestsLimits.TITLE), body.take(RequestsLimits.BODY), anonymous) }
         } catch (e: Exception) {
             throw ApiError((e as? ApiError)?.status ?: 0, sentence(e, Action.CREATE))
         }
@@ -961,6 +966,9 @@ internal class RequestsStore(private val scope: CoroutineScope, private val disk
         private const val SESSION_WAIT_MS = 25_000L
 
         private fun needsSession(e: Exception) = (e as? ApiError)?.status == 401
+
+        /** The server answered and said no: a 4xx other than "took too long" (408). */
+        fun refused(e: Exception): Boolean = (e as? ApiError)?.status.let { it != null && it in 400..499 && it != 408 }
 
         /** The screen that asked went away (another tab or sort, or it closed) and dropped its call. */
         fun isCancellation(e: Exception): Boolean =

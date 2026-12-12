@@ -355,7 +355,7 @@ The choice is saved and sent with every subscribe, so a new token keeps it. On A
 ## 10. Settings
 
 ```ts
-Hailbell.darkMode = true;              // null (default) follows the phone; true for an always-dark app
+Hailbell.darkMode = true;              // true for an always-dark app; null (default) leaves it to the dashboard, then the screen under it
 Hailbell.asksForNotifications = false; // if your app asks for notification permission itself
 ```
 

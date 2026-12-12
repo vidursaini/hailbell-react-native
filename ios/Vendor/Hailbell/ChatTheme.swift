@@ -10,6 +10,9 @@ struct ChatTheme {
     let incomingText: Color
     /// What the sheet and its bars are painted with: the solid background, so the sheet never changes look as it moves.
     let surface: Color
+    /// Set when the dashboard gave the background a second colour: the screens are painted with
+    /// this instead of `surface` (Backdrop.swift), and bars continue it rather than cover it.
+    let gradient: ThemeGradient?
     /// True when the composer and buttons use Liquid Glass (iOS 26 and later).
     let glass: Bool
 
@@ -22,6 +25,7 @@ struct ChatTheme {
         incomingText = Color(hex: p?.incomingText) ?? .primary
         if #available(iOS 26.0, *) { glass = true } else { glass = false }
         surface = background
+        gradient = ThemeGradient(p)
     }
 }
 

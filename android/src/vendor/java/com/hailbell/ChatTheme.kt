@@ -7,7 +7,8 @@ import androidx.compose.ui.unit.sp
 
 /**
  * The chat's colors for the current light or dark mode, from the appearance set in the dashboard.
- * Anything unset falls back to the iOS system colors, so both apps' chats look the same.
+ * Anything unset falls back to the iOS system colors, so both apps' chats look the same. [dark]
+ * comes from [Look.dark]. Text is light on a dark look and dark on a light one, over a gradient too.
  */
 internal class ChatTheme(appearance: Appearance, val dark: Boolean, raised: Boolean = true) {
     private val p = if (dark) appearance.dark else appearance.light
@@ -18,8 +19,17 @@ internal class ChatTheme(appearance: Appearance, val dark: Boolean, raised: Bool
     val background = hex(p?.background) ?: if (dark) (if (raised) Color(0xFF1C1C1E) else Color.Black) else Color.White
     val incoming = hex(p?.incoming) ?: if (dark) (if (raised) Color(0xFF2C2C2E) else Color(0xFF1C1C1E)) else Color(0xFFF2F2F7)
     val incomingText = hex(p?.incomingText) ?: primary(dark)
-    /** What the sheet and its bars are painted with. */
-    val surface = background
+    /**
+     * The colour a gradient background runs to, from the dashboard. Null is one solid colour. It
+     * only counts next to a background colour of the same palette.
+     */
+    val backgroundEnd: Color? = if (hex(p?.background) != null) hex(p?.backgroundEnd) else null
+    val backgroundAngle: Int = p?.backgroundAngle ?: Look.DEFAULT_ANGLE
+    /**
+     * What bars and the composer area are painted with: the background, or nothing over a gradient,
+     * which the screen paints once behind everything (`Modifier.backdrop`).
+     */
+    val surface = if (backgroundEnd != null) Color.Transparent else background
     val primary = primary(dark)
     val secondary = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
     val separator = if (dark) Color(0x2EFFFFFF) else Color(0x1F000000)

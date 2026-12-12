@@ -5,7 +5,7 @@ import SwiftUI
 protocol RequestsAPI: AnyObject {
     func requests(tab: RequestsTab, sort: RequestsSort, query: String, cursor: String?) async throws -> RequestsPage
     func request(id: String) async throws -> RequestDetail
-    func createRequest(title: String, body: String) async throws -> FeatureRequest
+    func createRequest(title: String, body: String, anonymous: Bool) async throws -> FeatureRequest
     func vote(id: String, voted: Bool) async throws -> (votes: Int, voted: Bool)
     func comment(requestId: String, body: String, parentId: String?) async throws -> RequestComment
     func delete(_ target: RequestsTarget) async throws
@@ -28,10 +28,18 @@ extension Client: RequestsAPI {
         try await request("GET", "/v1/requests/\(Self.segment(id))")
     }
 
-    func createRequest(title: String, body: String) async throws -> FeatureRequest {
+    func createRequest(title: String, body: String, anonymous: Bool) async throws -> FeatureRequest {
         struct Out: Decodable { let request: FeatureRequest }
-        let out: Out = try await request("POST", "/v1/requests", body: ["title": title, "body": body])
+        let out: Out = try await request("POST", "/v1/requests", body: Self.createBody(title: title, body: body, anonymous: anonymous))
         return out.request
+    }
+
+    /// What a new request sends. `anonymous` goes only when the person asked for it, so a server
+    /// that predates the choice gets the body it always got.
+    static func createBody(title: String, body: String, anonymous: Bool) -> [String: Any] {
+        var out: [String: Any] = ["title": title, "body": body]
+        if anonymous { out["anonymous"] = true }
+        return out
     }
 
     func vote(id: String, voted: Bool) async throws -> (votes: Int, voted: Bool) {
@@ -151,7 +159,17 @@ final class RequestsStore: ObservableObject {
 
     // MARK: setup
 
+    /// "Post anonymously" as the person last left it on this phone, for the next request.
+    var postAnonymously: Bool {
+        get { appId.map { PostAnonymously.saved(appId: $0, in: defaults) } ?? false }
+        set { if let appId { PostAnonymously.save(newValue, appId: appId, in: defaults) } }
+    }
+    private var appId: String?
+    /// Where that choice is kept. Tests swap it.
+    var defaults: UserDefaults = .standard
+
     func attach(appId: String, cacheFolder: URL? = nil) {
+        self.appId = appId
         cacheURL = RequestsCache.url(appId: appId, in: cacheFolder)
         cache = RequestsCache.load(from: cacheURL)
         counts = cache.counts
@@ -179,6 +197,9 @@ final class RequestsStore: ObservableObject {
         merged = [:]
         notice = nil
     }
+
+    /// Whether there is a server to ask at all (the SDK was configured).
+    var canAsk: Bool { api() != nil }
 
     /// Whether the saved board belongs to a signed-in person, in this run or the app's last one.
     var hasOwner: Bool { cache.owner != nil }
@@ -390,6 +411,9 @@ final class RequestsStore: ObservableObject {
         let asked = generation
         var failure: Error?
         var verify = false
+        /// What the server last said in this run. Nil when no call went out: two quick taps that
+        /// end where they began ask the server nothing.
+        var answered: Bool?
         repeat {
             if verify {
                 // The count is not this request's own plus my vote. Other people may have voted, or
@@ -407,6 +431,7 @@ final class RequestsStore: ObservableObject {
                     let expected = max(0, before.votes + (answer.voted == before.voted ? 0 : answer.voted ? 1 : -1))
                     if answer.votes != expected { verify = true }
                     confirmedVotes[id] = answer
+                    answered = answer.voted
                 } catch {
                     guard asked == generation else { return }
                     failure = error
@@ -421,19 +446,29 @@ final class RequestsStore: ObservableObject {
             byId[id] = r
             rememberInCache(r)
         }
-        if let failure { notice = Notice(text: Self.sentence(failure, fallback: "voteFailed")) }
+        if let failure {
+            notice = Notice(text: Self.sentence(failure, fallback: "voteFailed"))
+        } else if answered == true, byId[id]?.voted == true {
+            // The server took the vote just now: a firmer tick than the tap that asked for it.
+            Haptics.landed()
+        }
     }
 
     // MARK: writing
 
     /// Posts a new request and puts it at the top of the Open lists. Throws the sentence to show.
+    /// `anonymous` posts it without the person's name, on a board that shows names.
     @discardableResult
-    func create(title: String, body: String) async throws -> FeatureRequest {
-        guard !held, let api = api() else { throw APIError(status: 0, message: L10n.text("requestsOffline")) }
+    func create(title: String, body: String, anonymous: Bool = false) async throws -> FeatureRequest {
+        guard !held, let api = api() else {
+            Haptics.error()
+            throw APIError(status: 0, message: L10n.text("requestsOffline"))
+        }
         let asked = generation
         do {
             let made = try await api.createRequest(title: String(title.prefix(RequestsLimits.title)),
-                                                   body: String(body.prefix(RequestsLimits.body)))
+                                                   body: String(body.prefix(RequestsLimits.body)), anonymous: anonymous)
+            Haptics.success()
             guard asked == generation else { return made }
             byId[made.id] = made
             let tab: RequestsTab = made.status.isDone ? .done : .open
@@ -446,6 +481,7 @@ final class RequestsStore: ObservableObject {
             if !made.pending, counts != nil { counts?[tab] += 1 }
             return made
         } catch {
+            Haptics.error()
             throw APIError(status: (error as? APIError)?.status ?? 0, message: Self.sentence(error, doing: .create))
         }
     }
@@ -467,6 +503,7 @@ final class RequestsStore: ObservableObject {
                 rememberInCache(r)
             }
         } catch {
+            Haptics.error()
             throw APIError(status: (error as? APIError)?.status ?? 0, message: Self.sentence(error, doing: .comment))
         }
     }

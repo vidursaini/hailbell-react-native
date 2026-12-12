@@ -30,7 +30,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.8.0"
+    const val SDK_VERSION = "1.9.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
@@ -59,6 +59,13 @@ object Hailbell {
      * until it answers. Null is chat only.
      */
     internal val requestsConfig = MutableStateFlow<RequestsConfig?>(null)
+
+    /** "Post anonymously" in the new request form, as it was last left on this phone. */
+    internal var anonymous = AnonymousChoice({ false }, {})
+        private set
+
+    /** The name a new request would show, once a session has answered for the person using the app. */
+    internal val postingName = PostingName()
     internal var client: Client? = null
         private set
     internal lateinit var context: Context
@@ -100,9 +107,11 @@ object Hailbell {
     var asksForNotifications = true
 
     /**
-     * Whether the chat is dark. Null (the default) follows the phone's setting. Set it when your app
-     * has its own fixed look, so the chat matches the app rather than the system: an always-dark app
-     * sets true.
+     * Whether Hailbell's screens (the chat, Requests and the bug report) are dark. Set it when your
+     * app has its own fixed look, so they match the app rather than the system: an always-dark app
+     * sets true. Null (the default) leaves it to the dashboard's chat design when that says light or
+     * dark, and otherwise to the screen that opens Hailbell: its light or dark look at that moment
+     * (the phone's setting, or your activity's own night mode), kept until Hailbell's screen closes.
      */
     var darkMode: Boolean? = null
 
@@ -125,7 +134,12 @@ object Hailbell {
         client = Client(this.context, appId, baseUrl)
         chat.attach()
         // The mode saved from the last session, so open() knows its first screen before the network answers.
-        requestsConfig.value = RequestsConfig.decode(Client.prefs(this.context).getString(RequestsConfig.key(appId), null))
+        val prefs = Client.prefs(this.context)
+        requestsConfig.value = RequestsConfig.decode(prefs.getString(RequestsConfig.key(appId), null))
+        anonymous = AnonymousChoice(
+            { prefs.getBoolean(AnonymousChoice.key(appId), false) },
+            { prefs.edit().putBoolean(AnonymousChoice.key(appId), it).apply() },
+        )
         requests.attach(appId, this.context.cacheDir)
         requests.api = { client?.let(::ClientRequestsApi) }
         requests.reconnect = ::reconnectNow
@@ -148,7 +162,10 @@ object Hailbell {
         // answers late can show its rows as theirs.
         scope.launch {
             person.identified(identity, userId)
+            val was = identity
             identity = identity.copy(userId = userId, name = name, email = email, identityToken = identityToken, firebaseIdToken = null)
+            // The same user again (an app that identifies at every start or resume) keeps their name.
+            postingName.identityChanged(was, identity)
             // A different user than the saved board's, without reset() in between: empty it as reset() does.
             requests.adopt(userId)
             refreshSession()
@@ -166,6 +183,8 @@ object Hailbell {
         scope.launch {
             person.identifiedWithFirebase(identity)
             identity = identity.copy(userId = null, identityToken = null, name = name, email = email, firebaseIdToken = firebaseIdToken)
+            // Only the server learns who the token is for: the name waits for the session's answer.
+            postingName.forget()
             // Only the server learns who the token is for, so this may be another person: the board
             // (votes, "mine", hidden authors) is emptied and loads again with their session.
             requests.adoptAnyone()
@@ -192,6 +211,8 @@ object Hailbell {
             val was = identity
             requests.owned { owned -> person.signedOut(was, owned) }
             identity = Identity()
+            // Nobody was signed in and nobody is: the same person, and their name (none) stands.
+            postingName.identityChanged(was, identity)
             chat.reset()
             requests.reset()
             refreshSession()
@@ -210,6 +231,7 @@ object Hailbell {
         // and recreates the contact, name and email that were just deleted.
         withContext(Dispatchers.Main.immediate) {
             identity = Identity(metadata = identity.metadata)
+            postingName.forget()
             chat.reset()
             requests.reset()
             person.deleted()
@@ -278,6 +300,14 @@ object Hailbell {
     @JvmStatic
     fun openRequest(activity: Activity, requestId: String) = show(activity, HailbellSurface.REQUESTS, requestId)
 
+    /**
+     * The new request form's Post button: [send] is called with whether the name is left off, once
+     * the SDK knows the name this person's request would show ([PostingName.post]). False when the
+     * session that would say could not be had.
+     */
+    internal suspend fun postWhenNameKnown(on: () -> Boolean, send: (anonymous: Boolean) -> Unit): Boolean =
+        postingName.post(on, { sessionSettled }, ::reconnectNow, sessionAnswers, send)
+
     /** Takes the server's answer about Requests and saves it for the next launch. */
     internal fun applyRequests(config: RequestsConfig?, appId: String) {
         requestsConfig.value = config
@@ -291,12 +321,12 @@ object Hailbell {
         val launch = RequestsLaunch.resolve(requestsConfig.value, surface, requestId)
         // Chat only: the chat sheet, exactly as before Requests existed.
         if (!launch.board) {
-            activity.startActivity(Intent(activity, ChatActivity::class.java))
+            activity.startActivity(Look.from(activity, Intent(activity, ChatActivity::class.java)))
             return
         }
         // singleTop: with the screen already up, it keeps the plan it opened with and only moves to
         // what was asked for (RequestsActivity.onNewIntent) instead of stacking a second one.
-        activity.startActivity(RequestsActivity.intent(activity, surface, requestId))
+        activity.startActivity(Look.from(activity, RequestsActivity.intent(activity, surface, requestId)))
     }
 
     /**
@@ -375,8 +405,12 @@ object Hailbell {
     internal val sessionSettled: Boolean
         get() = isConfigured && answeredGeneration != 0 && answeredGeneration == sessionGeneration.get()
 
+    /** Goes up each time the newest session answers, for whoever waits on one ([postWhenNameKnown]). */
+    private val sessionAnswers = MutableStateFlow(0)
+
     private fun sessionAnswered(generation: Int) {
         answeredGeneration = generation
+        sessionAnswers.value++
         PushTaps.requests.changed()
     }
 
@@ -400,6 +434,8 @@ object Hailbell {
             _unreadCount.value = session.unread
             // A screen that is already up keeps the plan it opened with; this applies from the next open.
             applyRequests(session.requests, client.appId)
+            // The name this person's requests show (or that they show none), known from here on.
+            postingName.sessionAnswered(session.requests?.postAs)
             chat.sessionStarted(session)
             requests.sessionStarted(boardSession)
             // Before a waiting tap goes on: another Firebase user than the last session's drops it.

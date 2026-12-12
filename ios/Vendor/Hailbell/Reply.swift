@@ -191,12 +191,12 @@ struct SwipeToReply: ViewModifier {
                 if horizontal == nil {
                     let dx = value.translation.width, dy = value.translation.height
                     horizontal = dx > 0 && dx > abs(dy) * 1.6 && value.startLocation.x > Self.edge
-                    if horizontal == true { Self.haptic.prepare() }
+                    if horizontal == true { Haptics.prepare() }
                 }
                 guard horizontal == true else { return }
                 let next = Self.resist(value.translation.width)
                 let isArmed = next >= Self.threshold
-                if isArmed && !armed { Self.haptic.impactOccurred() }
+                if isArmed && !armed { Haptics.tap() }
                 armed = isArmed
                 offset = next
             }
@@ -208,8 +208,6 @@ struct SwipeToReply: ViewModifier {
                 withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) { offset = 0 }
             }
     }
-
-    private static let haptic = UIImpactFeedbackGenerator(style: .light)
 
     /// "Copy" in the system's language, from UIKit's own strings.
     private static let copyTitle = Bundle(for: UIView.self).localizedString(forKey: "Copy", value: "Copy", table: nil)

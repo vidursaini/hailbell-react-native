@@ -65,6 +65,8 @@ struct RequestsBoard: View {
     @State private var openedInitial = false
     /// The screen that replaces the one that is up, once that one has left.
     @State private var queued: RequestsRoute?
+    /// The pushed screen is being taken down by the board itself, not by the back button: no tap.
+    @State private var quietPop = false
     @FocusState private var searching: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -100,22 +102,27 @@ struct RequestsBoard: View {
             .scrollDismissesKeyboard(.immediately)
             .refreshable { await store.load(key) }
         }
-        .background(theme.surface.ignoresSafeArea())
+        .hailbellBackdrop(theme)
         .overlay(alignment: .bottomTrailing) {
             if chatButton { chatFab(theme) }
         }
         .requestsNotice(store, theme: theme)
         .navigationTitle(RequestsConfig.title(label))
         .navigationBarTitleDisplayMode(.inline)
+        // In the app's own NavigationStack the bar is the app's: its title takes the board's look.
+        .toolbarColorScheme(scheme, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { composing = true } label: { Image(systemName: "plus").fontWeight(.semibold) }
+                Button { Haptics.tap(); composing = true } label: { Image(systemName: "plus").fontWeight(.semibold) }
                     .accessibilityLabel(L10n.text("newRequest"))
             }
         }
         .navigationDestination(isPresented: $routeShown) { destination }
         .sheet(isPresented: $composing) {
-            NewRequestView(store: store, chat: chat, onOpen: { id in show(.detail(id)) })
+            NewRequestView(store: store, chat: chat, postAs: hailbell.requestsConfig?.postAs,
+                           postName: { try await hailbell.postName() }, onOpen: { id in show(.detail(id)) })
+                // The board's look, read here: a sheet would otherwise take the window's.
+                .hailbellSheetLook(scheme)
         }
         .postConfirm($confirm) { c in
             Task {
@@ -124,6 +131,13 @@ struct RequestsBoard: View {
             }
         }
         .tint(theme.accent)
+        // Back from a request or the chat, by the bar's button or a swipe.
+        .onChange(of: routeShown) { shown in
+            guard !shown else { return }
+            if quietPop { quietPop = false } else { Haptics.tap() }
+        }
+        .onChange(of: key.tab) { _ in Haptics.selection() }
+        .onChange(of: key.sort) { _ in Haptics.selection() }
         // What is typed settles for a moment before it is searched.
         .task(id: search) {
             let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -150,12 +164,12 @@ struct RequestsBoard: View {
         .onReceive(navigator?.$popToRoot.dropFirst().eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { _ in
             composing = false
             queued = nil
-            routeShown = false
+            pop()
         }
         .onReceive(navigator?.$listInstead.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { gone in
             guard let gone else { return }
             if queued == .detail(gone) { queued = nil }
-            if routeShown, route == .detail(gone) { routeShown = false }
+            if routeShown, route == .detail(gone) { pop() }
         }
     }
 
@@ -163,7 +177,8 @@ struct RequestsBoard: View {
     private var destination: some View {
         switch route {
         case .detail(let id):
-            RequestDetailView(id: id, store: store, chat: chat)
+            // Deleted, or its author hidden, from its own screen: it leaves without the back tap.
+            RequestDetailView(id: id, store: store, chat: chat, onGone: { pop() })
         case .chat:
             BoardChat(model: chat)
         }
@@ -175,7 +190,7 @@ struct RequestsBoard: View {
         // A push opened it and the server has since said it is gone: the list stays.
         if case .detail(let id) = next, navigator?.listInstead == id { return }
         if routeShown, route != next {
-            routeShown = false
+            pop()
             queued = next
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 guard let next = queued else { return }
@@ -190,6 +205,12 @@ struct RequestsBoard: View {
         routeShown = true
     }
 
+    /// Takes the pushed screen down without the tap a back button gives.
+    private func pop() {
+        if routeShown { quietPop = true }
+        routeShown = false
+    }
+
     // MARK: pieces
 
     private func controls(_ theme: ChatTheme) -> some View {
@@ -201,7 +222,7 @@ struct RequestsBoard: View {
                     .submitLabel(.search)
                     .autocorrectionDisabled()
                 if !search.isEmpty {
-                    Button { search = "" } label: {
+                    Button { Haptics.tap(); search = "" } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
@@ -229,7 +250,7 @@ struct RequestsBoard: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 10)
-        .background(theme.surface)
+        .background(SurfaceBand(theme: theme))
         .overlay(alignment: .bottom) { Rectangle().fill(theme.hairline).frame(height: 1) }
     }
 
@@ -268,6 +289,7 @@ struct RequestsBoard: View {
             .contentShape(Rectangle())
         }
         .fixedSize()
+        .menuHaptic()
         .accessibilityLabel(L10n.text("sortBy"))
         .accessibilityValue(L10n.text(key.sort.labelKey))
     }
@@ -315,7 +337,7 @@ struct RequestsBoard: View {
 
     /// The round button at the bottom corner that opens the private chat, with the unread count.
     private func chatFab(_ theme: ChatTheme) -> some View {
-        Button { show(.chat) } label: {
+        Button { Haptics.tap(); show(.chat) } label: {
             Image(systemName: "bubble.left.and.bubble.right.fill")
                 .font(.system(size: 21, weight: .semibold))
                 .foregroundStyle(theme.onAccent)
@@ -354,7 +376,7 @@ struct RequestRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Button(action: open) {
+            Button { Haptics.tap(); open() } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(verbatim: request.title)
                         .font(.body.weight(.semibold))
@@ -426,7 +448,7 @@ struct EmptyNote: View {
                 .accessibilityHidden(true)
             Text(title).font(.headline).multilineTextAlignment(.center)
             if let button {
-                Button(action: action) {
+                Button { Haptics.tap(); action() } label: {
                     HStack(spacing: 6) {
                         if prominent { Image(systemName: "plus").font(.subheadline.weight(.bold)) }
                         Text(button).font(.subheadline.weight(.semibold))

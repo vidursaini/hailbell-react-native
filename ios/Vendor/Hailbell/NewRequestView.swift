@@ -1,17 +1,28 @@
 import SwiftUI
 
 /// The sheet for a new request: a title and optional details. While the title is typed it offers up
-/// to three requests that already say the same, each with "Vote for this instead".
+/// to three requests that already say the same, each with "Vote for this instead". On a board that
+/// shows names, a switch posts this one without the person's name.
 struct NewRequestView: View {
     @ObservedObject var store: RequestsStore
     @ObservedObject var chat: ChatModel
+    /// The first name this request would show. Nil hides the "Post anonymously" switch: the board
+    /// shows no names, or this person has none.
+    var postAs: String?
+    /// The same name, asked for as the request is posted. It waits while the name is not known
+    /// yet (the session for whoever is here has not answered), so a post never goes without it.
+    var postName: (() async throws -> String?)?
     /// Open this request on the board (after voting for an existing one instead).
-    var onOpen: (String) -> Void = { _ in }
+    var onOpen: (String) -> Void
 
+    /// Starts as the person last left it on this phone.
+    @State private var anonymous: Bool
     @State private var title = ""
     @State private var details = ""
     @State private var similar: [FeatureRequest] = []
     @State private var sending = false
+    /// The post on its way, so Cancel can stop one that is still waiting for the name.
+    @State private var posting: Task<Void, Never>?
     @State private var error: String?
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +30,16 @@ struct NewRequestView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Field { case title, details }
+
+    init(store: RequestsStore, chat: ChatModel, postAs: String? = nil, postName: (() async throws -> String?)? = nil,
+         onOpen: @escaping (String) -> Void = { _ in }) {
+        self.store = store
+        self.chat = chat
+        self.postAs = postAs
+        self.postName = postName
+        self.onOpen = onOpen
+        _anonymous = State(initialValue: store.postAnonymously)
+    }
 
     private var canSend: Bool { !sending && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -28,6 +49,7 @@ struct NewRequestView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     form(theme)
+                    if let postAs { nameChoice(postAs, theme) }
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
@@ -41,12 +63,12 @@ struct NewRequestView: View {
                 .animation(.easeOut(duration: 0.15), value: error)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(theme.surface.ignoresSafeArea())
+            .hailbellBackdrop(theme)
             .navigationTitle(L10n.text("newRequest"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.text("cancel")) { dismiss() }
+                    Button(L10n.text("cancel")) { Haptics.tap(); posting?.cancel(); dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // The word and the spinner share one slot, so the bar doesn't shift while it sends.
@@ -105,6 +127,27 @@ struct NewRequestView: View {
         .background(theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
+    /// "Post anonymously", and under it what that means for this request.
+    private func nameChoice(_ name: String, _ theme: ChatTheme) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(L10n.text("postAnonymously"), isOn: Binding(get: { anonymous }, set: { on in
+                anonymous = on
+                // Kept for the next request, sent or not.
+                store.postAnonymously = on
+                Haptics.selection()
+            }))
+            .tint(theme.accent)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            Text(anonymous ? L10n.text("postNameHidden") : L10n.text("postShownAs", ["name": name]))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+        }
+    }
+
     private func suggestions(_ theme: ChatTheme) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L10n.text("similarTitle"))
@@ -138,6 +181,7 @@ struct NewRequestView: View {
             .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
         Spacer(minLength: 0)
         Button {
+            Haptics.tap()
             // Their idea is already there: add their vote to it and show it.
             if store.byId[r.id]?.voted != true { store.toggleVote(r.id) }
             dismiss()
@@ -155,18 +199,42 @@ struct NewRequestView: View {
 
     private func send() {
         guard canSend else { return }
+        Haptics.tap()
         sending = true
         error = nil
-        Task {
+        let shown = postAs
+        posting = Task {
             do {
-                try await store.create(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                                       body: details.trimmingCharacters(in: .whitespacesAndNewlines))
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                // The store gives the success or the error haptic when the server answers.
+                try await Self.post(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    details: details.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    anonymous: anonymous, name: postName ?? { shown }, store: store)
                 dismiss()
+            } catch is CancellationError {
+                // Cancelled while it waited: the form has gone.
             } catch {
                 self.error = error.localizedDescription
             }
             sending = false
         }
+    }
+
+    /// Posts the request. `anonymous` is the switch as the person left it, on this form or an
+    /// earlier one; it is sent only when a name would otherwise show. `name` answers once that is
+    /// known, so a switch left on is never dropped because the session had not answered yet.
+    @MainActor
+    static func post(title: String, details: String, anonymous: Bool, name: () async throws -> String?,
+                     store: RequestsStore) async throws {
+        let shown: String?
+        do {
+            // With no connection to the server at all, say so now instead of waiting for a name.
+            guard store.canAsk else { throw APIError(status: 0, message: L10n.text("requestsOffline")) }
+            shown = try await name()
+        } catch {
+            Haptics.error()
+            throw error
+        }
+        try Task.checkCancellation()
+        try await store.create(title: title, body: details, anonymous: shown != nil && anonymous)
     }
 }

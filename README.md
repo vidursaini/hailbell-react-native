@@ -39,7 +39,7 @@ Hailbell.open();
 | `Hailbell.reset()` | On sign-out: clears the identity and the cached chat. |
 | `await Hailbell.deleteData()` | Deletes the user's chat, images and details from Hailbell. Rejects if the server can't be reached. |
 | `Hailbell.teamPhoto` | Deprecated: set the photo in the dashboard. A bundled photo shows only until the chat hears from Hailbell, and never once the dashboard signs replies as the team, turns photos off or sets a photo for this app. |
-| `Hailbell.darkMode` | `null` follows the phone; `true` or `false` fixes the chat's look. |
+| `Hailbell.darkMode` | `true` or `false` fixes the look of Hailbell's screens. `null` (default): from 1.6.0 the dashboard's chat design decides when it says Always light or Always dark, otherwise the native screen that opens Hailbell. |
 | `Hailbell.asksForNotifications` | Default true. Set false if your app asks for notification permission itself. |
 | `Hailbell.push` | The same object as `HailbellPush`. |
 
@@ -61,6 +61,17 @@ If the dashboard has that screen off, the one that is on opens instead. A tapped
 A tapped push about a request (your team commented or changed its status, someone replied, a request the user voted for was completed) opens the board on that request, on iOS and Android, from 1.5.0 (native SDK 1.8.0). The package does it for the notifications it handles (its notification delegate on iOS, the SDK's own notification on Android), and so does `Hailbell.handleNotification(payload)` for a tap your push library reports. It needs no code: `HailbellPush.onOpen` is not called for these while the board is on. After a cold start it waits for JS to `configure` and `identify` and for the session, a few seconds at most, so it opens for the person who is signed in. If the request is gone the board's list opens. If the app's board is off the push is treated like a campaign push: on iOS `HailbellPush.onOpen` gets it, and on Android, where the SDK opens campaign pushes itself, its link opens, or the app. Calling `Hailbell.reset()` at startup while nobody is signed in doesn't cancel the tap; a sign-out or another user does.
 
 Not in this release: a component that places the board inside your own screen, for example as a tab. The board opens over the app, full screen, with its own close button. Native apps can embed it (`HailbellRequestsView` in SwiftUI, `HailbellRequests` in Compose).
+
+## Light or dark, gradient and haptics
+
+From 1.6.0 (native SDK 1.9.0), with no code changes:
+
+- **One look while a screen is open.** The chat, the Requests board and the bug report stay light or dark for as long as they are up. The order: `Hailbell.darkMode` when you set it, else the dashboard's **Chat design › Light and dark** when it says *Always light* or *Always dark*, else the look of the native screen that opened Hailbell. An app that draws its own fixed theme in JavaScript while the native screen follows the phone should still set `Hailbell.darkMode`. On Android, a screen opened from a notification tap takes the look your app last opened Hailbell with.
+- **Gradient background.** In the dashboard's **Chat design › Colors**, *Gradient to* and *Gradient direction* under *Chat background* make the background a gradient, for light and for dark. The chat and every Requests screen paint it. Text colors follow light or dark mode, so keep both colors light in the light palette and dark in the dark one.
+- **Haptics** on the controls of the chat and Requests screens. On Android the phone's touch feedback setting decides whether they are felt.
+- **Post anonymously.** When the board shows first names, the new-request form has a *Post anonymously* switch for a user whose name Hailbell knows ("Shown as Emma" or "Your name won't be shown"), remembered on the device. Other users see no name on that request or on its author's comments under it; your team still sees who posted it.
+
+Known limits: iOS system confirmation dialogs take the phone's look; on a fresh install with *Always light* or *Always dark* in the dashboard, the first open can change look once, when the first session answers; the sort and More menus on iOS give no tap when they open.
 
 ## HailbellPush
 

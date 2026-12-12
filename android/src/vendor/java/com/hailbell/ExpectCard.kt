@@ -100,7 +100,7 @@ internal fun ExpectCardContent(
                 if (notify == ReplyTime.Notify.ASK) L10n.text("expectNotify", mapOf("name" to name)) else L10n.text("expectTurnOn"),
                 style = ChatType.subheadline.copy(fontWeight = FontWeight.SemiBold), color = theme.onAccent, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(50))
-                    .background(theme.accent).clickable(role = Role.Button) { onNotify(notify) }
+                    .background(theme.accent).clickable(role = Role.Button, onClick = tapped { onNotify(notify) })
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             )
             ReplyTime.Notify.DONE -> Row(

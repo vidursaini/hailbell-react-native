@@ -90,7 +90,7 @@ internal fun VideoTile(attachment: Attachment, url: String, theme: ChatTheme) {
     }
     var playing by remember { mutableStateOf(false) }
     val label = L10n.text("playVideo")
-    VideoFrame(poster, attachment.duration, w, h, theme, Modifier.clickable(role = Role.Button) { playing = true }.semantics { contentDescription = label })
+    VideoFrame(poster, attachment.duration, w, h, theme, Modifier.clickable(role = Role.Button, onClick = tapped { playing = true }).semantics { contentDescription = label })
     if (playing) VideoPlayer(url) { playing = false }
 }
 
@@ -151,7 +151,7 @@ internal fun VideoPlayer(url: String, onClose: () -> Unit) {
             val close = L10n.text("closeVideo")
             Box(
                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(36.dp).clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClose).semantics { contentDescription = close },
+                    .background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = tapped(onClick = onClose)).semantics { contentDescription = close },
                 Alignment.Center,
             ) { Icon(Icons.Filled.Close, null, Modifier.size(20.dp), tint = Color.White) }
         }

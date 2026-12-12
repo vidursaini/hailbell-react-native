@@ -1,5 +1,7 @@
 package com.hailbell
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +39,12 @@ internal data class RequestsConfig(
     val label: String? = null,
     /** "anonymous" or "first": how the server names users. The server applies it; kept for reference. */
     val names: String? = null,
+    /**
+     * The first name this person's requests would show, when the board shows names and they have
+     * one. Null otherwise, and from a server that doesn't send it. While it is set, the new request
+     * form offers to post without it. It is never saved on the phone: it comes with each session.
+     */
+    val postAs: String? = null,
 ) {
     enum class Mode(val raw: String) {
         /** `open()` shows the board; a button opens the chat. */
@@ -66,7 +74,8 @@ internal data class RequestsConfig(
             val raw = o.opt("mode") as? String ?: return null
             val mode = Mode.entries.firstOrNull { it.raw == raw } ?: return null
             val label = (o.opt("label") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-            return RequestsConfig(mode, label, o.opt("names") as? String)
+            val postAs = (o.opt("postAs") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            return RequestsConfig(mode, label, o.opt("names") as? String, postAs)
         }
 
         fun title(label: String?): String = label ?: L10n.text("requests")
@@ -86,6 +95,93 @@ internal data class RequestsConfig(
         }
 
         fun encode(config: RequestsConfig?): String? = config?.json()?.toString()
+    }
+}
+
+/**
+ * "Post anonymously" in the new request form, as the person last left it: kept on the phone for
+ * their next request, and off until they turn it on. [load] and [save] read and write the phone's
+ * copy.
+ */
+internal class AnonymousChoice(load: () -> Boolean, private val save: (Boolean) -> Unit) {
+    val on = MutableStateFlow(runCatching(load).getOrDefault(false))
+
+    fun set(value: Boolean) {
+        on.value = value
+        runCatching { save(value) }
+    }
+
+    companion object {
+        /** Kept per App ID, like the iOS SDK and the web widget: two apps never share the choice. */
+        fun key(appId: String) = "requests.anonymous.$appId"
+
+        /**
+         * Whether a request goes out without the name: the switch is on, and the form showed it
+         * ([postAs] is the name the board would show; with none there is nothing to leave off).
+         */
+        fun sends(on: Boolean, postAs: String?): Boolean = on && postAs != null
+    }
+}
+
+/**
+ * The first name a new request would show for the person using the app, as far as the SDK knows.
+ * It comes with each session and is never saved, so it is not known when the app starts, and not
+ * known again when another person takes over, until their session answers. While it is not known
+ * the new request form does not post: a request sent then could not carry "Post anonymously", and
+ * would show the name of someone who chose to hide it.
+ */
+internal class PostingName {
+    sealed interface State
+
+    /** No session has answered for this person yet. */
+    data object Unknown : State
+
+    /** The server's answer: [name], or null when their requests show no name (nothing to hide). */
+    data class Known(val name: String?) : State
+
+    val state = MutableStateFlow<State>(Unknown)
+
+    /** The name while it is known and there is one: what the switch row shows. */
+    val name: String? get() = (state.value as? Known)?.name
+
+    /**
+     * `identify`, `reset` or `deleteData` put [now] in place of [was]. The same person again (an
+     * app that identifies at every start or resume) keeps the name; anyone else's is forgotten.
+     */
+    fun identityChanged(was: Identity, now: Identity) {
+        if (!same(was, now)) forget()
+    }
+
+    fun forget() { state.value = Unknown }
+
+    /** The newest session answered: [postAs] is `requests.postAs`, null when absent. */
+    fun sessionAnswered(postAs: String?) { state.value = Known(postAs) }
+
+    /**
+     * What the form's Post button does: [send] with whether the name is left off ([on] is the
+     * switch, read at that moment), once the name is known. Not known yet, it waits for the session that is out ([settled] false), or asks
+     * for one ([reconnect]) when the last one failed, and then for [answered] to change. False,
+     * with nothing sent, when that session fails too: there is still no name to go by.
+     */
+    suspend fun post(
+        on: () -> Boolean, settled: () -> Boolean, reconnect: () -> Unit, answered: kotlinx.coroutines.flow.Flow<Int>, send: (anonymous: Boolean) -> Unit,
+    ): Boolean {
+        if (state.value is Unknown) {
+            if (settled()) reconnect()
+            answered.first { state.value is Known || settled() }
+        }
+        val known = state.value as? Known ?: return false
+        send(AnonymousChoice.sends(on(), known.name))
+        return true
+    }
+
+    companion object {
+        /**
+         * True when [now] is surely the person [was] was, with the name they had: the same user id
+         * and name, and no Firebase token on either side (the SDK can't see whose that is).
+         */
+        fun same(was: Identity, now: Identity): Boolean =
+            was.firebaseIdToken == null && now.firebaseIdToken == null && was.userId == now.userId && was.name == now.name
     }
 }
 
@@ -349,6 +445,13 @@ internal object RequestsLimits {
 
 /** The words and numbers the screens build from the data. No Android classes, so plain tests cover them. */
 internal object RequestsFormat {
+    /**
+     * What `POST /v1/requests` is sent. `anonymous` goes only when it is true, so a request posted
+     * with the name is the same call an older SDK makes.
+     */
+    fun createBody(title: String, body: String, anonymous: Boolean): JSONObject =
+        JSONObject().put("title", title).put("body", body).apply { if (anonymous) put("anonymous", true) }
+
     /** 351 as it is. From 1,000 up, [compact] shortens it ("1.2K") so the vote box stays one width. */
     fun count(n: Int, compact: (Int) -> String = ::plainCompact): String = if (n < 1000) n.toString() else compact(n)
 

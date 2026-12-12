@@ -52,7 +52,7 @@ extension UIWindow {
 // MARK: sheet
 
 /// Hosts the report screen and notes when it has gone, so a later shake can open a new one.
-final class ReportHostingController: UIHostingController<BugReportScreen> {
+final class ReportHostingController: LookHostingController<BugReportScreen> {
     private(set) var dismissed = false
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -68,11 +68,7 @@ struct BugReportScreen: View {
     let screenshot: UIImage?
 
     var body: some View {
-        if let dark = Hailbell.darkMode {
-            BugReportView(model: model, screenshot: screenshot).environment(\.colorScheme, dark ? .dark : .light)
-        } else {
-            BugReportView(model: model, screenshot: screenshot)
-        }
+        BugReportView(model: model, screenshot: screenshot).hailbellColorScheme()
     }
 }
 

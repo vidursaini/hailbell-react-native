@@ -129,10 +129,10 @@ internal fun Composer(
                 val enabled = attachments < MAX_IMAGES
                 Box(
                     glass(Modifier.size(FIELD_HEIGHT), CircleShape, theme)
-                        .clickable(enabled) {
+                        .clickable(enabled, onClick = tapped {
                             val kind = if (videosOn) ActivityResultContracts.PickVisualMedia.ImageAndVideo else ActivityResultContracts.PickVisualMedia.ImageOnly
                             picker.launch(PickVisualMediaRequest(kind))
-                        }
+                        })
                         .semantics { contentDescription = L10n.text(if (videosOn) "attachMedia" else "attach") },
                     Alignment.Center,
                 ) {
@@ -160,14 +160,14 @@ internal fun Composer(
                     Box(
                         Modifier.padding(start = 6.dp, bottom = (FIELD_HEIGHT - SEND_SIZE) / 2).size(SEND_SIZE)
                             .clip(CircleShape).background(theme.accent)
-                            .clickable {
-                                if (!canSend) return@clickable
+                            .clickable(onClick = tapped {
+                                if (!canSend) return@tapped
                                 onSend(draft, images.toList(), video?.prepared)
                                 draft = ""
                                 images.clear()
                                 // The file now belongs to the message being sent.
                                 video = null
-                            }
+                            })
                             .semantics { contentDescription = L10n.text("send") },
                         Alignment.Center,
                     ) {
@@ -218,7 +218,7 @@ private fun Previews(images: MutableList<Bitmap>, video: VideoDraft?, theme: Cha
 private fun RemoveButton(modifier: Modifier, label: String, onClick: () -> Unit) {
     Box(
         modifier.padding(3.dp).size(20.dp).clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.6f)).clickable(onClick = onClick)
+            .background(Color.Black.copy(alpha = 0.6f)).clickable(onClick = tapped(onClick = onClick))
             .semantics { contentDescription = label },
         Alignment.Center,
     ) { Icon(Icons.Filled.Close, null, Modifier.size(13.dp), tint = Color.White) }

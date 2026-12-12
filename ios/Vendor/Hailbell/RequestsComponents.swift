@@ -151,7 +151,7 @@ struct VoteBox: View {
 
     var body: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tap()
             action()
         } label: {
             VStack(spacing: 2) {
@@ -187,7 +187,7 @@ struct VoteButton: View {
 
     var body: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Haptics.tap()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -229,11 +229,11 @@ struct PostMenuItems: View {
 
     var body: some View {
         if mine {
-            Button(role: .destructive, action: onDelete) { Label(L10n.text("delete"), systemImage: "trash") }
+            Button(role: .destructive) { Haptics.tap(); onDelete() } label: { Label(L10n.text("delete"), systemImage: "trash") }
         } else {
-            Button(action: onReport) { Label(L10n.text("report"), systemImage: "flag") }
+            Button { Haptics.tap(); onReport() } label: { Label(L10n.text("report"), systemImage: "flag") }
             if !team {
-                Button(role: .destructive, action: onHide) { Label(L10n.text("hidePerson"), systemImage: "eye.slash") }
+                Button(role: .destructive) { Haptics.tap(); onHide() } label: { Label(L10n.text("hidePerson"), systemImage: "eye.slash") }
             }
         }
     }
@@ -259,11 +259,18 @@ struct PostConfirm: Identifiable, Equatable {
 }
 
 extension View {
+    /// A light tap as a menu or a picker opens. Neither runs code of ours when it is pressed, so
+    /// the tap rides beside its own gesture. A gesture added this way still fires on a control that
+    /// is `.disabled`, so pass `enabled` whenever the control can be: a greyed-out button is silent.
+    func menuHaptic(enabled: Bool = true) -> some View {
+        simultaneousGesture(TapGesture().onEnded { Haptics.tapBeside(enabled: enabled) })
+    }
+
     /// Asks before deleting or hiding, then runs `perform`.
     func postConfirm(_ item: Binding<PostConfirm?>, perform: @escaping (PostConfirm) -> Void) -> some View {
         confirmationDialog(item.wrappedValue?.title ?? "", isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } }),
                            titleVisibility: .visible, presenting: item.wrappedValue) { confirm in
-            Button(confirm.action, role: .destructive) { perform(confirm) }
+            Button(confirm.action, role: .destructive) { Haptics.tap(); perform(confirm) }
             Button(L10n.text("cancel"), role: .cancel) {}
         } message: { confirm in
             if let message = confirm.message { Text(message) }

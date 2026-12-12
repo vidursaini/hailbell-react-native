@@ -40,12 +40,19 @@ struct RequestsConfig: Codable, Equatable {
     let label: String?
     /// "anonymous" or "first": how the server names users. The server applies it; kept for reference.
     let names: String?
+    /// The first name a request from this person would show, on a board that shows names. Nil when
+    /// the board is anonymous, the person has no name, or the server predates the choice: the new
+    /// request form then has no "Post anonymously" switch.
+    var postAs: String?
 
-    init(mode: Mode, label: String? = nil, names: String? = nil) {
+    init(mode: Mode, label: String? = nil, names: String? = nil, postAs: String? = nil) {
         self.mode = mode
         self.label = label
         self.names = names
+        self.postAs = postAs
     }
+
+    private enum CodingKeys: String, CodingKey { case mode, label, names, postAs }
 
     /// Only `mode` must be one this SDK knows. Anything else wrong with the field is dropped.
     init(from decoder: Decoder) throws {
@@ -54,6 +61,24 @@ struct RequestsConfig: Codable, Equatable {
         let raw = ((try? c.decodeIfPresent(String.self, forKey: .label)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
         label = raw?.isEmpty == false ? raw : nil
         names = (try? c.decodeIfPresent(String.self, forKey: .names)) ?? nil
+        let name = ((try? c.decodeIfPresent(String.self, forKey: .postAs)) ?? nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        postAs = name?.isEmpty == false ? name : nil
+    }
+
+    /// The copy kept on the phone leaves the name out: it is the person's, and the next launch may
+    /// be someone else's. The session says it again each time.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mode, forKey: .mode)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(names, forKey: .names)
+    }
+
+    /// The same board for whoever comes next: their name is not known until their session answers.
+    var withoutName: RequestsConfig {
+        var copy = self
+        copy.postAs = nil
+        return copy
     }
 
     var hasChat: Bool { mode != .requests }
@@ -455,6 +480,20 @@ enum RequestsTarget: Equatable {
         case .request(let id): return ["requestId": id]
         case .comment(let id): return ["commentId": id]
         }
+    }
+}
+
+/// "Post anonymously" on the new request form, as it was last left on this phone.
+enum PostAnonymously {
+    static func key(_ appId: String) -> String { "hailbell.requests.anonymous.\(appId)" }
+
+    /// Off until the person turns it on.
+    static func saved(appId: String, in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: key(appId))
+    }
+
+    static func save(_ on: Bool, appId: String, in defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: key(appId))
     }
 }
 

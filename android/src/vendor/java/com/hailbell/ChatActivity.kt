@@ -3,13 +3,10 @@ package com.hailbell
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -17,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -49,22 +45,26 @@ import kotlinx.coroutines.launch
  * `HAILBELL_OPEN_CHAT`.
  */
 class ChatActivity : ComponentActivity() {
+    /** How the screen that opened the chat looked at that moment (see [Look.opened]). */
+    internal var night = false
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // With darkMode set, the bar icons follow the chat's look, not the phone's: light icons on the
-        // dark chat even when the phone is in light mode.
-        when (Hailbell.darkMode) {
-            null -> enableEdgeToEdge()
-            true -> enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
-            false -> enableEdgeToEdge(
-                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            )
-        }
+        night = Look.opened(this, savedInstanceState)
+        // The bar icons follow the chat's look, not the phone's: light icons on a dark chat even
+        // when the phone is in light mode.
+        val appearance = Hailbell.chat.appearance.value
+        hailbellBars(ChatTheme(appearance, Look.dark(Hailbell.darkMode, appearance.scheme, night)))
         super.onCreate(savedInstanceState)
         current = java.lang.ref.WeakReference(this)
         if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
         else @Suppress("DEPRECATION") overridePendingTransition(0, 0)
-        setContent { Sheet(onClosed = ::close) }
+        setContent { Sheet(night, onClosed = ::close) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(Look.NIGHT, night)
     }
 
     override fun onStart() {
@@ -124,10 +124,11 @@ internal object ChatPresence {
 }
 
 @Composable
-private fun Sheet(onClosed: () -> Unit) {
+private fun Sheet(night: Boolean, onClosed: () -> Unit) {
     val model = Hailbell.chat
     val appearance by model.appearance.collectAsState()
-    val theme = ChatTheme(appearance, Hailbell.darkMode ?: isSystemInDarkTheme())
+    val theme = ChatTheme(appearance, Look.dark(Hailbell.darkMode, appearance.scheme, night))
+    HailbellBars(theme)
     val scope = rememberCoroutineScope()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -145,7 +146,7 @@ private fun Sheet(onClosed: () -> Unit) {
             Modifier.fillMaxSize().statusBarsPadding().padding(top = 10.dp)
                 .graphicsLayer { translationY = offset.value }
                 .clip(RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp))
-                .background(theme.surface)
+                .backdrop(theme)
                 .draggable(
                     rememberDraggableState { delta -> scope.launch { offset.snapTo((offset.value + delta).coerceAtLeast(0f)) } },
                     Orientation.Vertical,
