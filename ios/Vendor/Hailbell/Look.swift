@@ -5,7 +5,7 @@ import UIKit
 /// Whether an SDK screen is light or dark. In order:
 /// 1. the app's own code (`Hailbell.darkMode`);
 /// 2. the dashboard's `appearance.scheme`, when it is "light" or "dark";
-/// 3. the look of the screen that opened it, read once at that moment and kept while it is up.
+/// 3. the opening screen’s local override, or live window traits in automatic mode.
 ///
 /// The third matters for an app that is always dark on a phone set to light. A full-screen
 /// presentation takes the app's screen away, the window goes back to the phone's light look, and a
@@ -28,17 +28,30 @@ enum HailbellLook {
     }
 }
 
-/// Hosts a screen the SDK presents, pinned to one look for as long as it is up. The sheet, its
+/// Hosts a screen the SDK presents. The sheet, its
 /// grabber, the bars and the status bar follow it too, not only the SwiftUI content.
 class LookHostingController<Content: View>: UIHostingController<Content> {
-    /// The look of the screen this one opened over.
+    /// Unspecified lets UIKit propagate live window changes, including to presented sheets.
     private(set) var openerStyle: UIUserInterfaceStyle = .unspecified
     private var watch: AnyCancellable?
 
     /// Call before presenting. `opener` is the screen it is presented from.
     func keepLook(of opener: UIViewController, chat: ChatModel) {
-        keepLook(opener: opener.traitCollection.userInterfaceStyle, appearance: chat.appearance,
+        keepLook(opener: Self.sourceStyle(of: opener), appearance: chat.appearance,
                  changes: chat.$appearance.dropFirst().eraseToAnyPublisher())
+    }
+
+    private static func sourceStyle(of opener: UIViewController) -> UIUserInterfaceStyle {
+        // An explicit controller override must survive presentation even when it happens
+        // to match the window today. A local SwiftUI preference can also differ from it.
+        let current = opener.traitCollection.userInterfaceStyle
+        var controller: UIViewController? = opener
+        while let source = controller {
+            if source.overrideUserInterfaceStyle != .unspecified { return current }
+            controller = source.parent
+        }
+        guard let window = opener.viewIfLoaded?.window else { return current }
+        return current == window.traitCollection.userInterfaceStyle ? .unspecified : current
     }
 
     /// The same, from its parts. `changes` is every later appearance: the dashboard's choice can
