@@ -195,51 +195,51 @@ internal fun RequestsHost(
 
     RequestsMaterial(theme) {
         CompositionLocalProvider(LocalContentColor provides theme.primary) {
-            Box(
-                modifier.fillMaxSize().backdrop(theme)
-                    .then(if (fullScreen) Modifier.systemBarsPadding() else Modifier).imePadding(),
-            ) {
-                AnimatedContent(
-                    current, label = "requests screen",
-                    transitionSpec = {
-                        // Deeper screens come in from the end of the line and leave back to it.
-                        val way = (if (navigator.forward) 1 else -1) * (if (rtl) -1 else 1)
-                        (slideInHorizontally(tween(280)) { it * way / 3 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(280)) { -it * way / 3 } + fadeOut(tween(160)))
-                    },
-                ) { route ->
-                    holder.SaveableStateProvider(route.encode()) {
-                        val isRoot = navigator.stack.firstOrNull() == route
-                        when (route) {
-                            RequestsRoute.Board -> RequestsBoard(
-                                store, theme, launch.label,
-                                // Pushed from the chat, the chat is one step back: no button to it. Under
-                                // the new request sheet it would show its shadow through the sheet.
-                                chatButton = launch.chatButton && isRoot && !navigator.composing,
-                                onClose = if (isRoot) onClose else null,
-                                onBack = if (isRoot) null else ({ navigator.pop() }),
-                                onOpen = { navigator.push(RequestsRoute.Detail(it)) },
-                                onChat = { navigator.push(RequestsRoute.Chat) },
-                                onCompose = { navigator.composing = true },
-                            )
-                            is RequestsRoute.Detail -> RequestDetailScreen(route.id, store, chat, theme) { navigator.pop() }
-                            RequestsRoute.Chat -> BoardChat(
-                                chat, theme,
-                                if (isRoot) ChatChrome(
-                                    onRequests = if (launch.requestsButton) ({ navigator.push(RequestsRoute.Board) }) else null,
-                                    requestsLabel = launch.label, teamIntro = true,
-                                ) else ChatChrome(back = true, teamIntro = true),
-                                onClose = { if (!navigator.pop()) onClose?.invoke() },
-                            )
+            Box(modifier.fillMaxSize().backdrop(theme)) {
+                Hailbell.supportBackground?.invoke(theme.dark)
+                Box(Modifier.then(if (fullScreen) Modifier.systemBarsPadding() else Modifier).imePadding()) {
+                    AnimatedContent(
+                        current, label = "requests screen",
+                        transitionSpec = {
+                            // Deeper screens come in from the end of the line and leave back to it.
+                            val way = (if (navigator.forward) 1 else -1) * (if (rtl) -1 else 1)
+                            (slideInHorizontally(tween(280)) { it * way / 3 } + fadeIn(tween(220))) togetherWith
+                                (slideOutHorizontally(tween(280)) { -it * way / 3 } + fadeOut(tween(160)))
+                        },
+                    ) { route ->
+                        holder.SaveableStateProvider(route.encode()) {
+                            val isRoot = navigator.stack.firstOrNull() == route
+                            when (route) {
+                                RequestsRoute.Board -> RequestsBoard(
+                                    store, theme, launch.label,
+                                    // Pushed from the chat, the chat is one step back: no button to it. Under
+                                    // the new request sheet it would show its shadow through the sheet.
+                                    chatButton = launch.chatButton && isRoot && !navigator.composing,
+                                    onClose = if (isRoot) onClose else null,
+                                    onBack = if (isRoot) null else ({ navigator.pop() }),
+                                    onOpen = { navigator.push(RequestsRoute.Detail(it)) },
+                                    onChat = { navigator.push(RequestsRoute.Chat) },
+                                    onCompose = { navigator.composing = true },
+                                )
+                                is RequestsRoute.Detail -> RequestDetailScreen(route.id, store, chat, theme) { navigator.pop() }
+                                RequestsRoute.Chat -> BoardChat(
+                                    chat, theme,
+                                    if (isRoot) ChatChrome(
+                                        onRequests = if (launch.requestsButton) ({ navigator.push(RequestsRoute.Board) }) else null,
+                                        requestsLabel = launch.label, teamIntro = true,
+                                    ) else ChatChrome(back = true, teamIntro = true),
+                                    onClose = { if (!navigator.pop()) onClose?.invoke() },
+                                )
+                            }
                         }
                     }
-                }
-                NewRequestSheet(navigator.composing, theme, { navigator.composing = false }) {
-                    NewRequestScreen(
-                        store, theme, (postingName as? PostingName.Known)?.name, (postingName as? PostingName.Known)?.photo,
-                        onOpen = { id -> navigator.show(navigator.stack.takeWhile { it !is RequestsRoute.Detail } + RequestsRoute.Detail(id)) },
-                        onDone = { navigator.composing = false },
-                    )
+                    NewRequestSheet(navigator.composing, theme, { navigator.composing = false }) {
+                        NewRequestScreen(
+                            store, theme, (postingName as? PostingName.Known)?.name, (postingName as? PostingName.Known)?.photo,
+                            onOpen = { id -> navigator.show(navigator.stack.takeWhile { it !is RequestsRoute.Detail } + RequestsRoute.Detail(id)) },
+                            onDone = { navigator.composing = false },
+                        )
+                    }
                 }
             }
         }
@@ -254,11 +254,14 @@ private fun NewRequestSheet(visible: Boolean, theme: ChatTheme, dismiss: () -> U
     }
     AnimatedVisibility(visible, enter = slideInVertically(tween(300)) { it }, exit = slideOutVertically(tween(240)) { it }) {
         val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-        Column(
+        Box(
             Modifier.fillMaxSize().padding(top = 12.dp).clip(shape).backdrop(theme)
                 // Taps on the sheet's own background must not fall through to the dimmed board.
                 .clickable(interactionSource = null, indication = null) {},
-        ) { content() }
+        ) {
+            Hailbell.supportBackground?.invoke(theme.dark)
+            Column { content() }
+        }
     }
 }
 

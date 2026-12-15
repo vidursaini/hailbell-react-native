@@ -166,7 +166,7 @@ internal fun Modifier.backdrop(theme: ChatTheme): Modifier {
  */
 internal fun ComponentActivity.hailbellBars(theme: ChatTheme) {
     // Nothing set anywhere and the screen follows the phone: exactly what it did before.
-    if (Hailbell.darkMode == null && theme.backgroundEnd == null && theme.dark == Look.systemNight(this)) {
+    if (Hailbell.supportBackground == null && Hailbell.darkMode == null && theme.backgroundEnd == null && theme.dark == Look.systemNight(this)) {
         enableEdgeToEdge()
         return
     }

@@ -29,7 +29,7 @@ internal class ChatTheme(appearance: Appearance, val dark: Boolean, raised: Bool
      * What bars and the composer area are painted with: the background, or nothing over a gradient,
      * which the screen paints once behind everything (`Modifier.backdrop`).
      */
-    val surface = if (backgroundEnd != null) Color.Transparent else background
+    val surface = if (Hailbell.supportBackground != null || backgroundEnd != null) Color.Transparent else background
     val primary = primary(dark)
     val secondary = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43)
     val separator = if (dark) Color(0x2EFFFFFF) else Color(0x1F000000)

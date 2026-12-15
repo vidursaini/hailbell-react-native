@@ -75,6 +75,10 @@ public final class Hailbell: ObservableObject {
     /// otherwise follows the presenting app, including light and dark changes while open.
     public static var darkMode: Bool?
 
+    /// A decorative, full-screen SwiftUI background for chat and Requests. Set before opening.
+    /// The argument is the resolved dark appearance. Nil restores the dashboard background.
+    public static var supportBackground: ((Bool) -> AnyView)?
+
     /// How `open()` puts its screen up. `.automatic` (the default) keeps the chat's page sheet for a
     /// chat-only app and covers the screen, with a close button, when Requests is on.
     public static var presentation: HailbellPresentation = .automatic
@@ -299,7 +303,7 @@ public final class Hailbell: ObservableObject {
 
     /// This SDK's version. Sent with each session, so Hailbell knows the chat can show the button of a
     /// bug report request.
-    public nonisolated static let sdkVersion = "1.11.1"
+    public nonisolated static let sdkVersion = "1.12.0"
 
     /// What the app is built with: "native", "flutter" or "react-native". Sent with each session, so the
     /// inbox shows it next to the SDK version. The Flutter and React Native packages set it before

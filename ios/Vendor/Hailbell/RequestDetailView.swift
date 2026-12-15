@@ -338,7 +338,7 @@ struct RequestDetailView: View {
         .padding(.bottom, theme.glass ? 4 : 8)
         // On glass the comments scroll under the field; they fade out behind it so its words stay readable.
         .background {
-            if theme.gradient != nil {
+            if Hailbell.supportBackground != nil || theme.gradient != nil {
                 // The same fade, of this strip's own part of the screen's gradient.
                 SurfaceBand(theme: theme)
                     .mask { LinearGradient(colors: theme.glass ? [.clear, .black.opacity(0.94), .black] : [.black, .black], startPoint: .top, endPoint: .bottom) }

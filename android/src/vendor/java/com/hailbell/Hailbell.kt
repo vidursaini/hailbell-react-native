@@ -30,7 +30,7 @@ object Hailbell {
      * The version of this SDK. It goes to the server with each session, which uses it to know the
      * chat can show bug report request buttons.
      */
-    const val SDK_VERSION = "1.11.0"
+    const val SDK_VERSION = "1.12.0"
 
     /**
      * What the app is built with: "native", "flutter" or "react-native". It goes to the server with
@@ -120,6 +120,10 @@ object Hailbell {
      * (the phone's setting, or your activity's own night mode), kept until Hailbell's screen closes.
      */
     var darkMode: Boolean? = null
+
+    /** Decorative background for chat and Requests. Set before opening. Null uses the dashboard.
+     * The argument is the resolved dark appearance. Do not capture an Activity here. */
+    var supportBackground: (@androidx.compose.runtime.Composable (Boolean) -> Unit)? = null
 
     /**
      * Off by default. When true, shaking the phone while one of your activities is on screen opens

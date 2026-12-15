@@ -156,6 +156,7 @@ private fun Sheet(night: Boolean, onClosed: () -> Unit) {
                     },
                 ),
         ) {
+            Hailbell.supportBackground?.invoke(theme.dark)
             Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                 ChatScreen(model, theme, onClose = dismiss, onAllowNotifications = { ask ->
                     val context = Hailbell.context

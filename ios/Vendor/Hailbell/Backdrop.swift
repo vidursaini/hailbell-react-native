@@ -74,12 +74,26 @@ extension EnvironmentValues {
 /// background, or one gradient when the dashboard set a second colour.
 private struct BackdropModifier: ViewModifier {
     let theme: ChatTheme
+    @Environment(\.colorScheme) private var scheme
     @State private var frame = CGRect.zero
     /// The top of the content, under the navigation bar.
     @State private var contentTop: CGFloat = 0
 
     func body(content: Content) -> some View {
-        if let gradient = theme.gradient {
+        if let background = Hailbell.supportBackground {
+            content.environment(\.hailbellBackdrop, frame)
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .background {
+                    GeometryReader { geo in
+                        let rect = geo.frame(in: .global)
+                        background(scheme == .dark)
+                            .frame(width: rect.width, height: rect.height)
+                            .accessibilityHidden(true).allowsHitTesting(false)
+                            .onAppear { frame = rect }
+                            .onChange(of: rect) { frame = $0 }
+                    }.ignoresSafeArea()
+                }
+        } else if let gradient = theme.gradient {
             bar(content.environment(\.hailbellBackdrop, frame), gradient)
                 .background {
                     GeometryReader { geo in
@@ -122,10 +136,11 @@ private struct BackdropModifier: ViewModifier {
 /// that bar's own part of the screen's gradient, so it never shows as a band of another colour.
 struct SurfaceBand: View {
     let theme: ChatTheme
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.hailbellBackdrop) private var backdrop
 
     var body: some View {
-        if let gradient = theme.gradient {
+        if Hailbell.supportBackground != nil || theme.gradient != nil {
             GeometryReader { geo in
                 // Clear until the screen is measured: the gradient behind shows through meanwhile.
                 if !backdrop.isEmpty {
@@ -134,7 +149,13 @@ struct SurfaceBand: View {
                     // the keyboard moves it, so the two stay one colour at every frame; a gradient
                     // of the bar's own size, restarted for each new position, did not.
                     let shift = ThemeGradient.shift(of: backdrop, for: geo.frame(in: .global))
-                    gradient.fill(backdrop, of: backdrop)
+                    Group {
+                        if let background = Hailbell.supportBackground {
+                            background(scheme == .dark).accessibilityHidden(true).allowsHitTesting(false)
+                        } else if let gradient = theme.gradient {
+                            gradient.fill(backdrop, of: backdrop)
+                        }
+                    }
                         .frame(width: backdrop.width, height: backdrop.height)
                         .offset(shift)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
