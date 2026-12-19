@@ -63,6 +63,8 @@ If the dashboard has that screen off, the one that is on opens instead. A tapped
 
 A tapped push about a request (your team commented or changed its status, someone replied, a request the user voted for was completed) opens the board on that request, on iOS and Android, from 1.5.0 (native SDK 1.8.0). The package does it for the notifications it handles (its notification delegate on iOS, the SDK's own notification on Android), and so does `Hailbell.handleNotification(payload)` for a tap your push library reports. It needs no code: `HailbellPush.onOpen` is not called for these while the board is on. After a cold start it waits for JS to `configure` and `identify` and for the session, a few seconds at most, so it opens for the person who is signed in. If the request is gone the board's list opens. If the app's board is off the push is treated like a campaign push: on iOS `HailbellPush.onOpen` gets it, and on Android, where the SDK opens campaign pushes itself, its link opens, or the app. Calling `Hailbell.reset()` at startup while nobody is signed in doesn't cancel the tap; a sign-out or another user does.
 
+**Going back from the chat.** The chat opened from the board goes back to the board with the system back gesture on Android and, from the next release, with the edge swipe on iOS too (before that, only its back button did on iOS). It needs no code.
+
 Not in this release: a component that places the board inside your own screen, for example as a tab. The board opens over the app, full screen, with its own close button. Native apps can embed it (`HailbellRequestsView` in SwiftUI, `HailbellRequests` in Compose).
 
 ### Usernames and profile pictures (1.7.0)

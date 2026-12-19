@@ -477,5 +477,7 @@ struct BoardChat: View {
     var body: some View {
         ChatView(model: model, chrome: ChatChrome(back: true, teamIntro: true))
             .toolbar(.hidden, for: .navigationBar)
+            // Hiding the bar turns the edge swipe off too; the chat has a back button, and the swipe back stays.
+            .keepsSwipeBack()
     }
 }
